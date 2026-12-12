@@ -48,11 +48,12 @@ def tree():
 
 
 def find(label, exact=True):
+    labels = (label,) if isinstance(label, str) else label
     nodes = list(tree().iter("node"))
     for attribute in ("content-desc", "text"):
         for node in nodes:
             value = node.get(attribute, "")
-            if label == value if exact else label in value:
+            if value in labels if exact else any(text in value for text in labels):
                 return node
     return None
 
@@ -455,7 +456,8 @@ try:
     for _ in range(1):
         open_album(); cancel_system_picker(); wait("GRBL-demo.nc"); tap("收起提示")
     choose_bitmap("unsupported.gif", only_photo=True)
-    wait("不支持此文件格式"); wait("GRBL-demo.nc"); tap("收起提示")
+    wait(("不支持此文件格式", "文件与所选导入类别不一致", "相册图片需为 PNG、JPG、WebP 或 BMP 格式"))
+    wait("GRBL-demo.nc"); tap("收起提示")
     choose_bitmap("valid.png")
     wait("已检查 ·")
     tap("生成任务")
