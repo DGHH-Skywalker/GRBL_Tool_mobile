@@ -209,9 +209,9 @@ public sealed partial class MainActivity : Activity
             if (fit > 0)
             {
                 float width = thumbnail.Width * fit, height = thumbnail.Height * fit;
-                float x = (e.Info.Width - width) / 2, y = (e.Info.Height - height) / 2;
+                float left = (e.Info.Width - width) / 2, top = (e.Info.Height - height) / 2;
                 using var img = SKImage.FromBitmap(thumbnail);
-                c.DrawImage(img, new SKRect(x, y, x + width, y + height), new SKSamplingOptions(SKFilterMode.Linear));
+                c.DrawImage(img, new SKRect(left, top, left + width, top + height), new SKSamplingOptions(SKFilterMode.Linear));
             }
         }
         if (prepared is null || e.Info.Width < 42 || e.Info.Height < 42) return;

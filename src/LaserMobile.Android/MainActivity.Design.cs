@@ -1,4 +1,4 @@
-using Android.Content.Res;
+using ColorStateList = Android.Content.Res.ColorStateList;
 using Android.Graphics;
 using Android.Graphics.Drawables;
 using Android.Views;
