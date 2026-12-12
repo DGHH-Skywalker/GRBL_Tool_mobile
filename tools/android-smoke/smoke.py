@@ -1,7 +1,9 @@
 """Runs only in GitHub Actions against an Android emulator; no physical transport."""
 import pathlib
+import os
 import re
 import subprocess
+import sys
 import time
 import struct
 import zlib
@@ -83,8 +85,8 @@ def preview_bounds():
     return tuple(map(int, re.findall(r"\d+", node.get("bounds"))))
 
 
-def visible_path_width(bounds):
-    # The demo burns blue horizontal lines. Sample the canvas middle, clear of the fit button.
+def visible_artwork_width(bounds, bitmap):
+    # Sample the middle of the canvas, clear of the fit button.
     screen = adb("exec-out", "screencap")
     width, height, pixel_format = struct.unpack_from("<III", screen)
     assert pixel_format in (1, 2), f"Unexpected screencap pixel format {pixel_format}"
@@ -95,33 +97,39 @@ def visible_path_width(bounds):
         for x in range(left + 6, right - 6, 2):
             i = (y * width + x) * 4
             r, g, b = rows[i:i+3]
-            if b - r > 75 and g - r > 40:
+            matches = max(r, g, b) < 32 if bitmap else b - r > 75 and g - r > 40
+            if matches:
                 colored.append(x)
     assert colored, "Home preview path not rendered"
     return max(colored) - min(colored), min(colored)
 
 
-def check_home_preview():
+def check_home_preview(bitmap=False):
     bounds = preview_bounds()
     left, top, right, bottom = bounds
     x, y = (left + right) // 2, (top + bottom) // 2
-    width_before, left_before = visible_path_width(bounds)
+    width_before, left_before = visible_artwork_width(bounds, bitmap)
     adb("shell", "input", "swipe", str(x), str(y), str(x + 45), str(y), "300")
     wait("首页预览适合屏幕", exact=True)
-    assert visible_path_width(bounds)[1] > left_before + 25, "Home drag did not move the path"
+    assert visible_artwork_width(bounds, bitmap)[1] > left_before + 25, "Home drag did not move the artwork"
     tap("首页预览适合屏幕")
     path = OUT / "home-pinch.monkey"
+    span = 35 if bitmap else 80
     path.write_text(
         "type= user\ncount= 1\nspeed= 1.0\nstart data >>\n"
-        f"PinchZoom({x-55},{y},{x-80},{y},{x+55},{y},{x+80},{y},12)\n"
+        f"PinchZoom({x-55},{y},{x-span},{y},{x+55},{y},{x+span},{y},12)\n"
     )
     adb("push", str(path), "/sdcard/grbl-home-pinch.monkey")
     adb("shell", "monkey", "-p", APP, "-f", "/sdcard/grbl-home-pinch.monkey", "1")
     wait("首页预览适合屏幕", exact=True)
-    assert visible_path_width(bounds)[0] > width_before * 1.15, "Home pinch did not zoom the path"
-    screenshot("02a-home-preview-pinch")
+    width_after, _ = visible_artwork_width(bounds, bitmap)
+    if bitmap:
+        assert width_after < width_before * .8, "Home pinch did not zoom out the photo"
+    else:
+        assert width_after > width_before * 1.15, "Home pinch did not zoom in the path"
+    screenshot("02a-home-bitmap-pinch" if bitmap else "02a-home-preview-pinch")
     tap("首页预览适合屏幕")
-    assert abs(visible_path_width(bounds)[0] - width_before) <= 4, "Fit did not restore the home viewport"
+    assert abs(visible_artwork_width(bounds, bitmap)[0] - width_before) <= 4, "Fit did not restore the home viewport"
 
 
 def no_scroll():
@@ -184,8 +192,10 @@ def stage_album(name):
     recorded = adb("shell", query).decode()
     if "Row:" not in recorded:
         adb("shell", "mkdir", "-p", folder)
-        adb("push", str(OUT / "fixtures" / name), path)
-        adb("shell", "TZ=UTC " + shlex.join(["touch", "-t", f"2024011912{minute:02d}.00", path]))
+        staging = f"{folder}/.{name}.staging"
+        adb("push", str(OUT / "fixtures" / name), staging)
+        adb("shell", "TZ=UTC " + shlex.join(["touch", "-t", f"2024011912{minute:02d}.00", staging]))
+        adb("shell", "mv", staging, path)
         adb("shell", "am", "broadcast", "-a", "android.intent.action.MEDIA_SCANNER_SCAN_FILE", "-d", f"file://{path}")
     for _ in range(40):
         match = re.search(r"date_modified=(\d+), datetaken=(NULL|\d+)", recorded, re.IGNORECASE)
@@ -274,6 +284,31 @@ def launch():
     adb("shell", "monkey", "-p", APP, "-c", "android.intent.category.LAUNCHER", "1")
 
 
+def check_preview_update():
+    tap("尚未导入作品，打开图像处理")
+    wait("加工路径预览", exact=True)
+    choose_bitmap("valid.png")
+    wait("已检查 ·")
+    tap("去加工")
+    check_home_preview(bitmap=True)
+    tap("valid.png，打开图像处理")
+    wait("已检查 ·")
+    tap("加工参数")
+    wait("加工宽度 mm")
+    tap("导航 · 设备连接")
+    tap("体验完整演示")
+    wait("GRBL-demo.nc")
+    check_home_preview()
+    tap("GRBL-demo.nc，打开图像处理")
+    wait("加工路径预览", exact=True)
+    wait("GRBL-demo.nc")
+    assert find("图像调整") is None
+    assert find("范围预跑") is not None
+    no_scroll()
+    screenshot("02a-home-file-shortcut")
+    (OUT / "result.txt").write_text("PASS: empty and populated home file shortcut, system photo import, photo and G-code pan/pinch/fit, current artwork preview, no image editing tab, range preview action\n")
+
+
 try:
     apks = sorted(pathlib.Path("artifacts/apk").rglob("*-Signed.apk"))
     assert apks, "Signed APK missing"
@@ -293,6 +328,9 @@ try:
         actual = [int(n) / 2.5 for n in re.findall(r"\d+", node.get("bounds"))]
         assert max(abs(a - b) for a, b in zip(actual, expected)) <= 8, (label, actual, expected)
     screenshot("00-design-home-360x780")
+    if os.environ.get("SMOKE_UI_SCOPE") == "preview":
+        check_preview_update()
+        sys.exit(0)
     tap("导入图片")
     wait("选择图片源")
     wait("图库")

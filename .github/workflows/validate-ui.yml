@@ -10,12 +10,18 @@ on:
         description: Exact original app source revision
         required: true
         default: '75ab08faf94ddf20ef116883e0cc49cbe852403e'
+      ui_scope:
+        description: UI checks to run against the original APK
+        type: choice
+        options: [full, preview]
+        default: full
 permissions:
   contents: read
   actions: read
 env:
   APP_RUN: ${{ inputs.app_run }}
   APP_SHA: ${{ inputs.app_sha }}
+  SMOKE_UI_SCOPE: ${{ inputs.ui_scope }}
 jobs:
   demo-smoke:
     timeout-minutes: 25
