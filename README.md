@@ -2,11 +2,11 @@
 
 C# / .NET for Android 原生激光雕刻控制工具。支持 USB OTG 连接 GRBL 1.1，独立前台执行、G-code 工作流、位图与 SVG 转换。
 
-## 0.8.0 Sketch 界面重构
+## 0.8.1 加工预览与图像处理
 
-[APK 镜像直链](https://gh-proxy.com/https://github.com/DGHH-Skywalker/GRBL_Tool_mobile/releases/download/v0.8.0-demo/GRBL-Tool-Mobile-0.8.0.apk) · [下载校验](docs/DOWNLOADS.md) · [设计与实现](docs/SKETCH_UI.md)
+[APK 镜像直链](https://gh-proxy.com/https://github.com/DGHH-Skywalker/GRBL_Tool_mobile/releases/download/v0.8.1-demo/GRBL-Tool-Mobile-0.8.1.apk) · [下载校验](docs/DOWNLOADS.md) · [设计与实现](docs/SKETCH_UI.md)
 
-加工首页提供浮动导航、作品预览和四个主要操作。图片来源支持系统图库和历史，SVG 与 G-code 从“导入文件”进入。加工确认显示实际路径和坐标范围。设备连接、图像处理和软件设置统一使用 HarmonyOS Sans SC 和卡片样式。
+加工首页预览支持单指拖动、双指缩放和一键适合屏幕。点击文件信息条打开当前作品的图像处理预览。图片来源支持系统图库和历史，SVG 与 G-code 从“导入文件”进入。加工确认显示实际路径和坐标范围。设备连接、图像处理和软件设置统一使用 HarmonyOS Sans SC 和卡片样式。
 
 Android 10 及以上、ARM64 或 x86_64。安装后在“设备连接”中点击“体验完整演示”。[完整体验说明](docs/DEMO.md)。
 
@@ -26,7 +26,7 @@ Android 10 及以上、ARM64 或 x86_64。安装后在“设备连接”中点�
 - 有限点动、工件原点、确认后的硬件回零和报警解锁。
 - G-code 完整预检、毫米/英寸、绝对/相对 XY、模态、速度/功率/区域检查。
 - 任务准备、哈希校验、持久化启动去重、暂停/继续、保持加复位取消、完成屏障。
-- PNG/JPG 等位图的缩放、EXIF 方向校正、比例裁剪、90° 旋转、灰度、Gamma、阈值、反色、八套桌面抖动方法和双向扫描。
+- PNG/JPG 等位图的缩放、EXIF 方向校正、灰度、Gamma、阈值、反色、八套桌面抖动方法和双向扫描。
 - 可配置最大加工宽高与处理像素，超限等比例缩小，摘要显示实际尺寸；OpenCV 分场景轮廓及 Clipper2 精确图文边界。
 - SVG 安全导入、光栅转换、基础图形与路径轮廓；使用 Svg.Skia、SkiaSharp 和 Clipper2。
 - 可缩放/平移预览、范围预跑、估时、任务库、执行历史、G-code 与日志导出。
