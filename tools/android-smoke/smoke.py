@@ -291,8 +291,11 @@ def check_preview_update():
     wait("已检查 ·")
     tap("去加工")
     check_home_preview(bitmap=True)
-    tap("valid.png，打开图像处理")
-    wait("已检查 ·")
+    shortcut = wait("，打开图像处理").get("content-desc")
+    name = shortcut.removesuffix("，打开图像处理")
+    assert name != "尚未导入作品", "Home did not retain the imported photo"
+    tap(shortcut)
+    assert (wait("已检查 ·").get("text") or "").splitlines()[0] == name
     tap("加工参数")
     wait("加工宽度 mm")
     tap("导航 · 设备连接")
