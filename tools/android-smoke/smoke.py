@@ -9,6 +9,8 @@ import shutil
 import base64
 import shlex
 import xml.etree.ElementTree as ET
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 APP = "io.github.dghhskywalker.grbltoolmobile"
 OUT = pathlib.Path("artifacts/demo-smoke")
@@ -173,41 +175,46 @@ def fixture_files():
 
 
 def stage_album(name):
-    # The picker labels thumbnails by date. Use one named album per fixture to select it reliably.
-    album = "GRBL-" + pathlib.Path(name).stem
-    folder = "/sdcard/Pictures/" + album
-    query = shlex.join(["content", "query", "--uri", "content://media/external/images/media", "--projection", "_display_name", "--where", f"relative_path='Pictures/{album}/'"])
-    if name in adb("shell", query).decode():
-        return album
-    adb("shell", "mkdir", "-p", folder)
-    adb("push", str(OUT / "fixtures" / name), f"{folder}/{name}")
-    adb("shell", "am", "broadcast", "-a", "android.intent.action.MEDIA_SCANNER_SCAN_FILE", "-d", f"file://{folder}/{name}")
+    # Photo Picker exposes capture times, not filenames. Assign each fixture a distinct minute
+    # of the same hour so all test photos appear together and can be selected by that time.
+    minute = ("valid.png", "unsupported.gif", "complex.png", "source-qr.png", "source-photo.png").index(name) + 10
+    folder = "/sdcard/Pictures/GRBLTest"
+    path = f"{folder}/{name}"
+    query = shlex.join(["content", "query", "--uri", "content://media/external/images/media", "--projection", "date_modified:datetaken", "--where", f"relative_path='Pictures/GRBLTest/' AND _display_name='{name}'"])
+    recorded = adb("shell", query).decode()
+    if "Row:" not in recorded:
+        adb("shell", "mkdir", "-p", folder)
+        adb("push", str(OUT / "fixtures" / name), path)
+        adb("shell", "TZ=UTC " + shlex.join(["touch", "-t", f"2024011912{minute:02d}.00", path]))
+        adb("shell", "am", "broadcast", "-a", "android.intent.action.MEDIA_SCANNER_SCAN_FILE", "-d", f"file://{path}")
     for _ in range(40):
-        result = adb("shell", query).decode()
-        if name in result:
-            return album
+        match = re.search(r"date_modified=(\d+), datetaken=(NULL|\d+)", recorded, re.IGNORECASE)
+        if match:
+            timestamp = int(match[2]) / 1000 if match[2].isdigit() else int(match[1])
+            timezone = adb("shell", "getprop", "persist.sys.timezone").decode().strip() or "Etc/UTC"
+            date = datetime.fromtimestamp(timestamp, ZoneInfo(timezone))
+            return re.compile(rf"(?<!\d)(?:{date:%-I}|{date:%H}):{date:%M}(?!\d)")
         time.sleep(.25)
-    raise AssertionError("Album fixture was not indexed: " + name + " " + result)
+        recorded = adb("shell", query).decode()
+    raise AssertionError("Album fixture was not indexed: " + name + " " + recorded)
 
 
-def open_album(album=None):
+def open_album(photo_time=None):
     tap("导入作品")
     tap("图库")
-    if album is not None:
-        tap("Albums")
-        tap(album)
     end = time.monotonic() + 40
     while time.monotonic() < end:
         nodes = list(tree().iter("node"))
         assert not any("documentsui" in n.get("package", "") for n in nodes), "Bitmap opened DocumentsUI instead of the system photo picker"
         tiles = [n for n in nodes if "photo taken" in n.get("content-desc", "").lower()]
-        if tiles:
-            if album is not None:
-                assert len(tiles) == 1, f"Expected one fixture in {album}, got {len(tiles)}"
+        matches = tiles if photo_time is None else [n for n in tiles if photo_time.search(n.get("content-desc", ""))]
+        if matches:
+            assert photo_time is None or len(matches) == 1, "Fixture time matched multiple thumbnails"
             screenshot("album-picker")
-            return tiles[0]
+            return matches[0]
         time.sleep(.3)
-    raise AssertionError("System photo picker thumbnail not found")
+    descriptions = [n.get("content-desc", "") for n in tiles]
+    raise AssertionError(f"System photo picker thumbnail not found for {photo_time}: {descriptions}")
 
 
 def choose_bitmap(name):
