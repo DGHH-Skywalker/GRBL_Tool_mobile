@@ -35,7 +35,7 @@ public sealed partial class MainActivity : Activity
     private TextView status = null!, details = null!, artwork = null!;
     private EditText baud = null!, areaWidth = null!, areaHeight = null!, maxFeed = null!, maxPower = null!, artWidth = null!, spacing = null!, feed = null!, power = null!, gamma = null!, jogStep = null!, cropLeft = null!, cropTop = null!, cropRight = null!, cropBottom = null!;
     private int quarterTurns;
-    private CheckBox invert = null!, confirmed = null!;
+    private CheckBox invert = null!;
     private Button ports = null!, algorithmButton = null!;
     private int selectedPort = -1;
     private enum GenerationMode { Grayscale, ExperimentalContours, Threshold, FloydSteinberg, SvgOutline, Atkinson, Burkes, Jarvis, Stucki, Sierra2, Sierra3, SierraLite }
@@ -46,23 +46,8 @@ public sealed partial class MainActivity : Activity
     private ImagePreparation? imagePreparation;
     private readonly List<(UsbSerialPort Port, string Label)> devices = [];
     private readonly List<LinearLayout> pages = [];
-    private readonly List<Button> navigation = [];
     private bool Dark => ((int)Resources!.Configuration!.UiMode & 0x30) == 0x20;
     private int Dp(float value) => (int)(value * Resources!.DisplayMetrics!.Density);
-    private Android.Graphics.Color TextColor => Android.Graphics.Color.ParseColor(Dark ? "#E7EDF7" : "#172842");
-    private Android.Graphics.Drawables.GradientDrawable Surface(string color, int radius = 12)
-    {
-        var drawable = new Android.Graphics.Drawables.GradientDrawable(); drawable.SetColor(Android.Graphics.Color.ParseColor(color)); drawable.SetCornerRadius(Dp(radius)); return drawable;
-    }
-    private void StyleButton(Button button, bool primary)
-    {
-        var background = new Android.Graphics.Drawables.StateListDrawable();
-        background.AddState([-Android.Resource.Attribute.StateEnabled], Surface(Dark ? "#263140" : "#E8EDF4", 8));
-        background.AddState([], Surface(primary ? "#1762CC" : Dark ? "#253449" : "#EAF1FB", 8)); button.Background = new Android.Graphics.Drawables.RippleDrawable(Android.Content.Res.ColorStateList.ValueOf(Android.Graphics.Color.Argb(36, 100, 150, 220)), background, Surface("#FFFFFF", 8));
-        button.SetTextColor(new Android.Content.Res.ColorStateList([[-Android.Resource.Attribute.StateEnabled], []],
-            [Android.Graphics.Color.ParseColor(Dark ? "#8090A5" : "#8794A7").ToArgb(), Android.Graphics.Color.ParseColor(primary ? "#FFFFFF" : Dark ? "#D9E8FF" : "#234D82").ToArgb()]));
-        button.Elevation = 0; button.SetAllCaps(false); button.SetMinHeight(Dp(46)); button.SetPadding(Dp(10), Dp(6), Dp(10), Dp(6));
-    }
     private static string StateName(ExecutionState? state) => state switch
     {
         ExecutionState.Ready => "已准备", ExecutionState.Running => "加工中", ExecutionState.Pausing => "正在暂停",
@@ -107,7 +92,6 @@ public sealed partial class MainActivity : Activity
     private void InvalidateDraft()
     {
         draft.Invalidate();
-        if (confirmed is not null) confirmed.Checked = false;
     }
     private async Task RestoreSaved(Guid id)
     {
@@ -125,10 +109,11 @@ public sealed partial class MainActivity : Activity
         if (IsDestroyed || generation != artworkLoadGeneration || revision != draft.Revision) return;
         areaWidth.Text = limits.Width.ToString(CultureInfo.InvariantCulture); areaHeight.Text = limits.Height.ToString(CultureInfo.InvariantCulture);
         maxFeed.Text = limits.MaxFeed.ToString(CultureInfo.InvariantCulture); maxPower.Text = limits.MaxPower.ToString(CultureInfo.InvariantCulture);
+        sourceThumbnail?.Dispose(); sourceThumbnail = null;
         source = Encoding.ASCII.GetBytes(job.Content); sourceName = Path.ChangeExtension(job.Name, ".nc"); quarterTurns = 0;
         if (IsDestroyed) return;
         selected = job; prepared = result; jobName = job.Name; imagePreparation = null; draft.Commit(draft.Revision);
-        preview?.Dispose(); preview = new ToolpathPreview(result); artwork.Text = Description(); confirmed.Checked = false; canvas.Invalidate(); jobCanvas?.Invalidate();
+        preview?.Dispose(); preview = new ToolpathPreview(result); artwork.Text = Description(); canvas.Invalidate(); jobCanvas?.Invalidate();
     }
     private async Task StartDemo()
     {
@@ -150,7 +135,7 @@ public sealed partial class MainActivity : Activity
         var sample = new StringBuilder("G21 G90 G54 G17 G94\nM5\nG0 X5 Y5\nM4 S100\n");
         for (int i = 0; i < 96; i++) sample.Append(FormattableString.Invariant($"G1 X{(i % 2 == 0 ? 25 : 5)} Y{5 + i * .2:0.#} F600\n"));
         sample.Append("M5\nG0 X0 Y0\n"); source = Encoding.ASCII.GetBytes(sample.ToString()); sourceName = "GRBL-demo.nc"; InvalidateDraft();
-        await Prepare(); ShowPage(1); artworkTabs(0);
+        await Prepare(); ShowPage(ProcessPage);
     }
     private static double Value(EditText input) => double.TryParse(input.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out var v) && double.IsFinite(v) ? v : throw new FormatException("请输入有效数字（小数点使用 .）");
     private JobLimits Limits() { var l = new JobLimits(Value(areaWidth), Value(areaHeight), Value(maxFeed), Value(maxPower)); l.Validate(); return l; }
@@ -186,7 +171,7 @@ public sealed partial class MainActivity : Activity
             var job = await Task.Run(() => library.Commit(name, result.Plan, limits, parameters));
             if (conversion.IsCancellationRequested || IsDestroyed) { library.Delete(job.Id); return; }
             if (!draft.Commit(revision)) { library.Delete(job.Id); throw new InvalidOperationException("输入已更新，请重新生成任务"); }
-            prepared = result; selected = job; jobName = name; imagePreparation = converted?.Image; ClearNotice(); preview?.Dispose(); preview = new ToolpathPreview(result); confirmed.Checked = false; artwork.Text = Description(); canvas.Invalidate(); jobCanvas?.Invalidate();
+            prepared = result; selected = job; jobName = name; imagePreparation = converted?.Image; ClearNotice(); preview?.Dispose(); preview = new ToolpathPreview(result); artwork.Text = Description(); canvas.Invalidate(); jobCanvas?.Invalidate();
         }
         catch (System.OperationCanceledException) { if (!IsDestroyed) artwork.Text = "已取消生成，可调整参数后重试"; }
         catch { if (!IsDestroyed) artwork.Text = "生成失败，请调整参数后重试"; throw; }
@@ -210,15 +195,25 @@ public sealed partial class MainActivity : Activity
         var analysis = await Task.Run(() => GcodeProgram.Prepare(job.Content, limits, origin));
         if (frame) { var framed = RasterCam.Frame(analysis, Math.Min(300, limits.MaxFeed), limits); job = await Task.Run(() => library.Commit("范围预跑", framed.Plan, limits, "M5 无光边界预跑")); }
         var epoch = snapshot.ControllerEpoch;
-        if (!await Ask(frame ? "范围预跑" : "开始加工", $"{(job.Name.Length > 36 ? job.Name[..36] + "…" : job.Name)}\n{analysis.Plan.Lines.Count} 行 · 预计 {TimeSpan.FromSeconds(analysis.EstimatedSeconds):hh\\:mm\\:ss}\n起点 WPos {origin.X:0.###}, {origin.Y:0.###}\n范围 X {analysis.MinX:0.##}–{analysis.MaxX:0.##} / Y {analysis.MinY:0.##}–{analysis.MaxY:0.##} mm\n工作区 {limits.Width:0.##} × {limits.Height:0.##} mm · S 上限 {limits.MaxPower:0.##}\n校验 {job.Hash[..12]}\n确认开始？")) return;
+        if (!await ConfirmProcessing(frame, analysis, $"{(job.Name.Length > 36 ? job.Name[..36] + "…" : job.Name)}\n{analysis.Plan.Lines.Count} 行 · 预计 {TimeSpan.FromSeconds(analysis.EstimatedSeconds):hh\\:mm\\:ss}\n起点 WPos {origin.X:0.###}, {origin.Y:0.###}\n范围 X {analysis.MinX:0.##}–{analysis.MaxX:0.##} / Y {analysis.MinY:0.##}–{analysis.MaxY:0.##} mm\n工作区 {limits.Width:0.##} × {limits.Height:0.##} mm · S 上限 {limits.MaxPower:0.##}\n校验 {job.Hash[..12]}\n确认开始？")) return;
         if (revision != draft.Revision || !draft.IsCurrent) throw new InvalidOperationException("输入已变化，请重新生成并确认任务");
-        await session.Start(job, limits, Guid.NewGuid(), epoch, confirmed.Checked, origin); confirmed.Checked = false;
+        await session.Start(job, limits, Guid.NewGuid(), epoch, true, origin);
     }
     private void DrawPreview(SKPaintSurfaceEventArgs e)
     {
         var c = e.Surface.Canvas;
-        bool dark = ((int)Resources!.Configuration!.UiMode & 0x30) == 0x20;
-        c.Clear(dark ? new SKColor(21, 26, 34) : new SKColor(245, 247, 250));
+        c.Clear(SKColors.Transparent);
+        if (prepared is null && sourceThumbnail is { } thumbnail)
+        {
+            float fit = Math.Min((e.Info.Width - 20f) / thumbnail.Width, (e.Info.Height - 20f) / thumbnail.Height);
+            if (fit > 0)
+            {
+                float width = thumbnail.Width * fit, height = thumbnail.Height * fit;
+                float x = (e.Info.Width - width) / 2, y = (e.Info.Height - height) / 2;
+                using var img = SKImage.FromBitmap(thumbnail);
+                c.DrawImage(img, new SKRect(x, y, x + width, y + height), new SKSamplingOptions(SKFilterMode.Linear));
+            }
+        }
         if (prepared is null || e.Info.Width < 42 || e.Info.Height < 42) return;
         float w = (float)Math.Max(1, prepared.MaxX - prepared.MinX), h = (float)Math.Max(1, prepared.MaxY - prepared.MinY);
         float scale = Math.Min((e.Info.Width - 40) / w, (e.Info.Height - 40) / h) * zoom;
@@ -239,20 +234,19 @@ public sealed partial class MainActivity : Activity
         visible = false; handler.RemoveCallbacksAndMessages(null);
         using var edit = preferences.Edit(); foreach (var input in savedInputs) edit!.PutString(input.Tag?.ToString() ?? "", input.Text); edit!.PutInt("generationMode", (int)generationMode); edit.PutInt("contourProfile", (int)contourProfile); edit.PutBoolean("showTravel", showTravel.Checked); edit.PutBoolean("automaticThreshold", automaticThreshold.Checked); edit.PutBoolean("invert", invert.Checked); edit.PutString("selectedJob", draft.IsCurrent ? selected?.Id.ToString() ?? "" : ""); edit.Apply(); base.OnPause();
     }
-    protected override void OnDestroy() { visible = false; handler.RemoveCallbacksAndMessages(null); ClosePanel(); conversion?.Cancel(); preview?.Dispose(); foreach (var icon in navigationIcons) icon?.Dispose(); base.OnDestroy(); }
+    protected override void OnDestroy() { visible = false; handler.RemoveCallbacksAndMessages(null); ClosePanel(); conversion?.Cancel(); preview?.Dispose(); sourceThumbnail?.Dispose(); base.OnDestroy(); }
     private static void SetLabel(TextView view, string text) { if (view.Text != text) view.Text = text; }
     private void UpdateActionAvailability()
     {
         var snapshot = CurrentSession()?.Snapshot;
         var execution = snapshot?.Execution; bool active = SessionMonitor.Active(execution?.State);
         bool ready = selected is not null && draft.IsCurrent && !converting && !importing && pendingImport is null && !active && snapshot is { Connection: "Connected", Machine: "Idle", IsArmed: true };
-        SetActionEnabled(startButton, ready && confirmed.Checked); SetActionEnabled(frameButton, ready && confirmed.Checked);
-        if (snapshot?.IsArmed != true) confirmed.Checked = false;
-        confirmed.Enabled = ready;
+        SetActionEnabled(startButton, !active && !importing && pendingImport is null);
+        SetActionEnabled(frameButton, ready);
         SetActionEnabled(pauseButton, execution?.State is ExecutionState.Running or ExecutionState.Draining);
         SetActionEnabled(resumeButton, execution?.State == ExecutionState.Paused);
         SetActionEnabled(cancelButton, active && execution?.State != ExecutionState.Cancelling);
-        SetActionEnabled(importButton, !importing);
+        SetActionEnabled(importButton, !importing); SetActionEnabled(homeImport, !importing);
         SetActionEnabled(generateButton, source is not null && !importing && pendingImport is null);
     }
     private void Refresh()
@@ -261,12 +255,12 @@ public sealed partial class MainActivity : Activity
         UpdateActionAvailability(); var snapshot = CurrentSession()?.Snapshot; RefreshStatus();
         var execution = snapshot?.Execution;
         jobProgress.Progress = execution is { TotalLines: > 0 } ? execution.AcknowledgedLines * 1000 / execution.TotalLines : 0;
-        SetLabel(jobSummary, selected is null ? "先导入作品并生成任务" : draft.IsCurrent ? Description() : "输入已变化，请重新生成任务");
+        RefreshProcess(snapshot, execution, SessionMonitor.Active(execution?.State));
         SetLabel(executionText, execution is null ? "等待开始" : $"{StateName(execution.State)} · 确认 {execution.AcknowledgedLines}/{execution.TotalLines} 行" + (execution.Error is null ? "" : "\n" + execution.Error));
         if (snapshot is not null) SetLabel(details, $"{snapshot.Firmware}\n{snapshot.Position}\n$30={snapshot.MaxPower?.ToString() ?? "未知"} · {(snapshot.LaserMode ? "激光模式" : "普通模式")}");
         SetLabel(positionText, snapshot?.Position ?? "连接设备后显示工作坐标");
         generateButton.Text = converting ? "取消生成" : "生成任务"; generateButton.ContentDescription = generateButton.Text;
-        if (previewHint is not null) previewHint.Visibility = prepared is null ? ViewStates.Visible : ViewStates.Gone;
+        if (previewHint is not null) previewHint.Visibility = prepared is null && sourceThumbnail is null ? ViewStates.Visible : ViewStates.Gone;
         handler.PostDelayed(Refresh, 250);
     }
 }

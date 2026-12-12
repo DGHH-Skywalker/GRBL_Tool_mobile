@@ -141,7 +141,7 @@ def stage_album(name):
 
 def open_album():
     tap("导入作品")
-    tap("位图 · PNG / JPG / WebP / BMP")
+    tap("图库")
     end = time.monotonic() + 40
     while time.monotonic() < end:
         nodes = list(tree().iter("node"))
@@ -169,7 +169,7 @@ def choose_bitmap(name):
 
 
 def choose_document(category, name):
-    tap("导入作品"); tap(category)
+    tap("导入作品"); tap("导入文件"); tap(category)
     wait(name, timeout=40, exact=False)
     # DocumentsUI thumbnail descriptions also contain the name and open ACTION_VIEW previews.
     # Click the actual filename label to return the document to the requesting application.
@@ -202,6 +202,12 @@ def screenshot(name):
         (OUT / f"{name}-xml-error.txt").write_text(str(error))
 
 
+def open_history():
+    tap("导航 · 软件设置")
+    tap("历史记录")
+    wait("历史记录", exact=True)
+
+
 def launch():
     adb("shell", "monkey", "-p", APP, "-c", "android.intent.category.LAUNCHER", "1")
 
@@ -215,7 +221,23 @@ try:
     for setting in ("animator_duration_scale", "transition_animation_scale", "window_animation_scale"):
         adb("shell", "settings", "put", "global", setting, "1")
     time.sleep(15)
+    adb("shell", "wm", "size", "900x1950")
+    adb("shell", "wm", "density", "400")
     launch()
+    wait("导入图片", timeout=60)
+    anchors = {"导入图片": (32, 465, 172, 531), "开始加工": (188, 465, 328, 531), "参数设置": (188, 545, 328, 611)}
+    for label, expected in anchors.items():
+        node = wait(label, exact=True)
+        actual = [int(n) / 2.5 for n in re.findall(r"\d+", node.get("bounds"))]
+        assert max(abs(a - b) for a, b in zip(actual, expected)) <= 8, (label, actual, expected)
+    screenshot("00-design-home-360x780")
+    tap("导入图片")
+    wait("选择图片源")
+    wait("图库")
+    wait("历史记录")
+    screenshot("00b-design-import-source")
+    tap("返回")
+    tap("导航 · 设备连接")
     wait("体验完整演示", timeout=60)
     no_scroll()
     screenshot("01-device-single-screen")
@@ -240,29 +262,29 @@ try:
     wait("RTS · 拉低")
     screenshot("01d-configurable-control-lines")
     tap("连接")
-    tap("作品")
+    tap("导航 · 图像处理")
     for _ in range(3):
-        tap("导入作品"); wait("矢量 · SVG"); tap("返回")
+        tap("导入作品"); wait("选择图片源"); tap("返回")
         assert find("导入作品").get("enabled") == "true"
-    tap("导入作品"); wait("矢量 · SVG"); adb("shell", "input", "keyevent", "4")
+    tap("导入作品"); wait("选择图片源"); adb("shell", "input", "keyevent", "4")
     wait("导入作品", exact=True)
     stage_album("valid.png"); open_album(); cancel_system_picker()
     screenshot("01e-album-cancel-and-reopen")
     tap("收起提示")
-    tap("设备")
+    tap("导航 · 设备连接")
     tap("体验完整演示")
     wait("GRBL-demo.nc")
     no_scroll()
     screenshot("02-artwork-preview")
-    tap("加工")
-    tap("已检查现场", exact=False)
+    tap("导航 · 加工")
     tap("开始加工")
+    wait("操作确认")
     no_scroll()
     screenshot("02b-in-app-confirmation")
     tap("返回")
-    wait("等待任务")
-    assert find("开始加工").get("enabled") == "true", "Returning from a confirmation left the command disabled"
+    assert wait("开始加工", exact=True).get("enabled") == "true", "Returning from a confirmation left the command disabled"
     tap("开始加工")
+    tap("已检查现场", exact=False)
     tap("确认")
     tap("暂停")
     wait("已暂停")
@@ -276,7 +298,7 @@ try:
     wait("已完成")
     no_scroll()
     screenshot("04-completed-after-background")
-    tap("历史")
+    open_history()
     wait("GRBL-demo.nc")
     tap("执行记录")
     wait("103/103 行")
@@ -293,17 +315,17 @@ try:
     tap("导出任务"); wait("GRBL-demo.nc", exact=False)
     leave_system_picker("已取消导出"); tap("收起提示")
     assert find("导出任务").get("enabled") == "true"
-    tap("设备"); tap("维护"); tap("导出日志")
+    tap("导航 · 设备连接"); tap("维护"); tap("导出日志")
     wait("grbl-diagnostics.txt", exact=False)
     save = find("Save") or find("SAVE")
     assert save is not None, "System save button missing"
     a, b, c, d = map(int, re.findall(r"\d+", save.get("bounds")))
     adb("shell", "input", "tap", str((a + c) // 2), str((b + d) // 2))
     wait("已导出 · grbl-diagnostics.txt")
-    assert b"GRBL Tool Mobile 0.7.1" in adb("shell", "cat", "/sdcard/Download/grbl-diagnostics.txt")
+    assert b"GRBL Tool Mobile 0.8.0" in adb("shell", "cat", "/sdcard/Download/grbl-diagnostics.txt")
     screenshot("05c-export-complete")
-    tap("收起提示"); tap("关于"); wait("GRBL Tool Mobile 0.7.1"); tap("返回")
-    tap("作品")
+    tap("收起提示"); tap("导航 · 软件设置"); tap("关于"); wait("GRBL Tool Mobile 0.8.0"); tap("返回")
+    tap("导航 · 图像处理")
     choose_document("矢量 · SVG", "fake.svg")
     wait("文档内容无效")
     screenshot("06-disguised-file-rejected")
@@ -352,12 +374,13 @@ try:
     wait("10 × 5 mm")
     no_scroll()
     screenshot("07c-contour-and-proportional-fit")
-    tap("加工")
-    tap("已检查现场", exact=False)
+    tap("导航 · 加工")
     tap("开始加工")
+    wait("操作确认")
+    tap("已检查现场", exact=False)
     tap("确认")
     wait("已完成", timeout=60)
-    tap("历史")
+    open_history()
     tap("执行记录")
     tap("执行详情")
     wait("执行详情")
@@ -365,7 +388,7 @@ try:
     no_scroll()
     screenshot("07c-full-image-execution-details")
     tap("返回")
-    tap("作品")
+    tap("导航 · 图像处理")
     assert find("显示空移").get("checked") == "false"
     tap("显示空移")
     screenshot("07c-travel-explicitly-enabled")
@@ -409,7 +432,7 @@ try:
     screenshot("07g-photo-details-opencv")
     tap("加工参数")
     set_number("加工宽度 mm", "25")
-    tap("加工")
+    tap("导航 · 加工")
     wait("输入已变化")
     assert find("开始加工").get("enabled") == "false"
     screenshot("08-dirty-input-blocked")
@@ -420,24 +443,24 @@ try:
     time.sleep(3)
     launch()
     wait("底部导航", exact=True)
-    for page in ("设备", "作品", "加工", "历史"):
-        tap(page)
+    for page in ("设备连接", "图像处理", "加工", "软件设置"):
+        tap("导航 · " + page)
         no_scroll()
         screenshot("09-compact-" + page)
     adb("shell", "dumpsys", "gfxinfo", APP, "reset")
     recording = subprocess.Popen(["adb", "shell", "screenrecord", "--time-limit", "12", "/sdcard/grbl-transitions.mp4"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    for page in ("作品", "设备", "加工", "历史", "设备"):
-        tap(page)
+    for page in ("图像处理", "设备连接", "加工", "软件设置", "设备连接"):
+        tap("导航 · " + page)
     recording.wait(timeout=20)
     adb("pull", "/sdcard/grbl-transitions.mp4", str(OUT / "transitions.mp4"))
     (OUT / "frame-stats.txt").write_bytes(adb("shell", "dumpsys", "gfxinfo", APP, "framestats"))
-    tap("设备")
+    tap("导航 · 设备连接")
     for section in ("定位", "参数", "维护"):
         tap(section)
         no_scroll()
         assert find("下一步") is None and find("上一步") is None
     screenshot("09b-device-maintenance-single-page")
-    tap("作品")
+    tap("导航 · 图像处理")
     tap("加工参数")
     no_scroll()
     tap("加工宽度 mm")

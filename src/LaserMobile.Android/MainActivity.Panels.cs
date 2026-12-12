@@ -16,18 +16,30 @@ public sealed partial class MainActivity
     private int currentPage;
     private long panelRevision;
     private bool PanelVisible => appPanel is not null && appPanel.Visibility == ViewStates.Visible;
-    private LinearLayout OpenPanel(string title, Action? cancelled = null)
+    private LinearLayout OpenPanel(string title, Action? cancelled = null, bool dialog = false)
     {
-        ClosePanel(); HideKeyboard(); panelCancelled = cancelled;
-        foreach (var page in pages) { ResetMotion(page); page.Visibility = ViewStates.Gone; }
-        appPanel.RemoveAllViews(); appPanel.Clickable = true; appPanel.Visibility = ViewStates.Visible;
-        var screen = new LinearLayout(this) { Orientation = Orientation.Vertical, Clickable = true };
-        screen.SetPadding(Dp(12), Dp(8), Dp(12), Dp(8)); screen.Background = Surface(Dark ? "#172130" : "#FFFFFF");
-        appPanel.AddView(screen, new FrameLayout.LayoutParams(-1, -1));
-        Label(screen, title, 20, 2);
+        ClosePanel();
+        HideKeyboard();
+        panelCancelled = cancelled;
+        root.ImportantForAccessibility = ImportantForAccessibility.NoHideDescendants;
+        appPanel.Clickable = true;
+        appPanel.Visibility = ViewStates.Visible;
+        appPanel.SetBackgroundColor(Android.Graphics.Color.ParseColor(dialog ? "#43000000" : PageColor));
+        var screen = Column();
+        screen.Clickable = true;
+        screen.Background = Card(24);
+        screen.SetPadding(Dp(dialog ? 16 : 18), Dp(12), Dp(dialog ? 16 : 18), Dp(12));
+        var layout = new FrameLayout.LayoutParams(-1, dialog ? -2 : -1, GravityFlags.Center)
+        { LeftMargin = Dp(dialog ? 27 : 16), RightMargin = Dp(dialog ? 27 : 16) };
+        appPanel.AddView(screen, layout);
+        var heading = Label(screen, title, dialog ? 20 : 24, 2);
+        heading.Gravity = GravityFlags.Center;
+        heading.Typeface = Android.Graphics.Typeface.Create(UiFont, Android.Graphics.TypefaceStyle.Bold);
+        if (dialog) heading.SetMinHeight(Dp(28));
         if (OperatingSystem.IsAndroidVersionAtLeast(33))
         {
-            panelBack = new PanelBack(ClosePanel); OnBackInvokedDispatcher!.RegisterOnBackInvokedCallback(0, panelBack);
+            panelBack = new PanelBack(ClosePanel);
+            OnBackInvokedDispatcher!.RegisterOnBackInvokedCallback(0, panelBack);
         }
         Reveal(screen);
         return screen;
@@ -38,6 +50,7 @@ public sealed partial class MainActivity
         if (OperatingSystem.IsAndroidVersionAtLeast(33) && panelBack is not null) OnBackInvokedDispatcher!.UnregisterOnBackInvokedCallback(panelBack);
         (panelBack as IDisposable)?.Dispose(); panelBack = null;
         bool wasVisible = PanelVisible; panelRevision++;
+        root.ImportantForAccessibility = ImportantForAccessibility.Auto;
         if (appPanel is not null)
         {
             appPanel.Clickable = false; appPanel.Visibility = ViewStates.Gone;
@@ -55,13 +68,61 @@ public sealed partial class MainActivity
     private Task<bool> Ask(string title, string message)
     {
         var completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var screen = OpenPanel(title, () => completion.TrySetResult(false));
-        var content = new LinearLayout(this) { Orientation = Orientation.Vertical }; screen.AddView(content, new LinearLayout.LayoutParams(-1, 0, 1));
-        Label(content, message, 14, 13);
-        var footer = Row(screen); Button(footer, "返回", () => { ClosePanel(); return Task.CompletedTask; });
-        var confirm = Button(footer, "确认", () => { panelCancelled = null; ClosePanel(); completion.TrySetResult(true); return Task.CompletedTask; }); StyleButton(confirm, true);
+        var screen = OpenPanel(title, () => completion.TrySetResult(false), dialog: true);
+        var content = Label(screen, message, 14, 13);
+        content.SetTextColor(SecondaryText);
+        Gap(screen, 10);
+        AddDialogActions(screen, completion, "确认");
         return completion.Task;
     }
+
+    private Task<bool> ConfirmProcessing(bool frame, LaserMobile.Domain.ProgramAnalysis analysis, string details)
+    {
+        var completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var screen = OpenPanel("操作确认", () => completion.TrySetResult(false), dialog: true);
+        var subtitle = Label(screen, frame ? "请预览范围并确认预跑" : "请预览效果并确认开始加工", 16, 2);
+        subtitle.Gravity = GravityFlags.Center;
+        Gap(screen, 8);
+        var previewView = new SkiaSharp.Views.Android.SKCanvasView(this)
+        {
+            Background = Surface(QuietColor, 12), ClipToOutline = true, ContentDescription = "实际任务预览"
+        };
+        screen.AddView(previewView, new LinearLayout.LayoutParams(-1, Dp(127)));
+        previewView.PaintSurface += (_, e) => DrawFit(e.Surface.Canvas, analysis, e.Info.Width, e.Info.Height, Dp(8));
+        var info = Label(screen, details, 12, 12);
+        info.SetTextColor(SecondaryText);
+        info.SetPadding(Dp(4), Dp(6), Dp(4), 0);
+        var check = new CheckBox(this)
+        {
+            Text = "已检查现场、工作原点与加工参数",
+            ContentDescription = "已检查现场、工作原点与加工参数",
+            TextSize = 13, Typeface = UiFont
+        };
+        check.SetTextColor(TextColor);
+        check.SetMinHeight(Dp(46));
+        screen.AddView(check, new LinearLayout.LayoutParams(-1, -2));
+        var action = AddDialogActions(screen, completion, frame ? "范围预跑" : "开始加工");
+        action.ContentDescription = "确认";
+        action.Enabled = false;
+        check.CheckedChange += (_, _) => action.Enabled = check.Checked;
+        return completion.Task;
+    }
+
+    private Button AddDialogActions(LinearLayout screen, TaskCompletionSource<bool> completion, string title)
+    {
+        var footer = Row(screen);
+        var cancel = Button(footer, "取消", () => { ClosePanel(); return Task.CompletedTask; });
+        cancel.ContentDescription = "返回";
+        var confirm = Button(footer, title, () =>
+        {
+            panelCancelled = null;
+            ClosePanel();
+            completion.TrySetResult(true);
+            return Task.CompletedTask;
+        }, primary: true);
+        return confirm;
+    }
+
     private void Choices(string title, IReadOnlyList<string> options, Func<int, Task> choose, int selected = -1)
     {
         var screen = OpenPanel(title); long revision = panelRevision; var list = new LinearLayout(this) { Orientation = Orientation.Vertical }; screen.AddView(list, new LinearLayout.LayoutParams(-1, 0, 1));
@@ -153,20 +214,21 @@ public sealed partial class MainActivity
     private void ShowNotice(string message, bool error)
     {
         if (IsDestroyed) return;
-        notice = message; noticeClose.Visibility = ViewStates.Visible;
-        statusBar.Background = Surface(error ? (Dark ? "#3B301E" : "#FFF1D6") : (Dark ? "#1C2C43" : "#E7F0FF"));
+        notice = message; statusBar.Visibility = ViewStates.Visible; noticeClose.Visibility = ViewStates.Visible;
+        statusBar.Background = Surface(error ? (Dark ? "#3B301E" : "#FFF1D6") : (CardColor));
         RefreshStatus(); Reveal(statusBar);
     }
     private void ClearNotice()
     {
-        notice = null; noticeClose.Visibility = ViewStates.Gone;
-        statusBar.Background = Surface(Dark ? "#1C2C43" : "#E7F0FF"); RefreshStatus();
+        notice = null; statusBar.Visibility = ViewStates.Gone; noticeClose.Visibility = ViewStates.Gone;
+        statusBar.Background = Surface(CardColor); RefreshStatus();
     }
     private void RefreshStatus()
     {
         var snapshot = CurrentSession()?.Snapshot; string mode = SimulationService.Current?.Session is not null ? "演示设备" : "USB";
         string connection = snapshot is null ? "未连接 · 可体验完整演示" : $"{mode} · {(snapshot.Connection == "Connected" ? snapshot.Machine : "连接中断")} · {(snapshot.IsArmed ? "已就绪" : "待确认就绪")}";
         string? failure = DeviceExecutionService.Current?.ConnectionError ?? SimulationService.Current?.ConnectionError;
-        SetLabel(status, connection + (notice is not null ? "\n" + notice : snapshot is null ? failure is null ? "" : "\n" + failure : "\n" + StateName(snapshot.Execution?.State)));
+        SetLabel(status, notice ?? failure ?? connection);
+        statusBar.Visibility = notice is not null || failure is not null ? ViewStates.Visible : ViewStates.Gone;
     }
 }

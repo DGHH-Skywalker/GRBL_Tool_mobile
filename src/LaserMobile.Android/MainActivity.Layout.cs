@@ -26,8 +26,10 @@ public sealed partial class MainActivity
     private int historyDataVersion;
     private (int Version, int Page, int Capacity) renderedLibrary = (-1, -1, -1), renderedHistory = (-1, -1, -1);
     private Action<int> artworkTabs = _ => { };
-    private readonly List<Android.Graphics.Drawables.Drawable?> navigationIcons = [];
+    private readonly Dictionary<int, Button> dockButtons = [];
+    private Action<int> deviceTabs = _ => { };
     private readonly List<LinearLayout> secondaryBars = [];
+    private LinearLayout artworkSetupActions = null!;
     private bool importing;
     private ImportKind? pendingImport;
     private LinearLayout libraryPager = null!, historyPager = null!;
@@ -47,42 +49,39 @@ public sealed partial class MainActivity
         if (savedInstanceState?.GetString("pendingExport") is { } file && file == Path.GetFileName(file) && file.StartsWith("export-", StringComparison.Ordinal) && file.EndsWith(".txt", StringComparison.Ordinal))
         { pendingExportFile = Path.Combine(CacheDir!.AbsolutePath, file); pendingExportName = savedInstanceState.GetString("pendingExportName"); pendingExportRequest = savedInstanceState.GetInt("pendingExportRequest"); }
         quarterTurns = Math.Clamp(savedInstanceState?.GetInt("quarterTurns", 0) ?? 0, 0, 3);
+        var windowContent = new FrameLayout(this);
         root = new LinearLayout(this) { Orientation = Orientation.Vertical, FocusableInTouchMode = true };
-        root.SetPadding(Dp(8), Dp(28), Dp(8), Dp(8));
-        root.SetBackgroundColor(Android.Graphics.Color.ParseColor(Dark ? "#101722" : "#F3F6FB"));
-        SetContentView(root);
+        root.SetBackgroundColor(Android.Graphics.Color.ParseColor(PageColor));
+        windowContent.AddView(root, new FrameLayout.LayoutParams(-1, -1));
+        SetContentView(windowContent);
         Window!.SetSoftInputMode(SoftInput.AdjustResize);
 #pragma warning disable CA1422
         if (OperatingSystem.IsAndroidVersionAtLeast(30)) Window.SetDecorFitsSystemWindows(false);
 #pragma warning restore CA1422
         contourProfile = (ContourProfile)Math.Clamp(preferences.GetInt("contourProfile", 0), 0, 3);
         generationMode = (GenerationMode)Math.Clamp(preferences.GetInt("generationMode", 0), 0, AlgorithmNames.Length - 1);
-        statusBar = Row(root); statusBar.Background = Surface(Dark ? "#1C2C43" : "#E7F0FF");
-        status = Label(statusBar, "未连接 · 可体验完整演示", 12, 2); status.LayoutParameters = new LinearLayout.LayoutParams(0, -2, 1); status.SetPadding(Dp(12), Dp(4), Dp(8), Dp(4));
-        status.Click += (_, _) => { if (notice is not null && notice.Length > 26) ShowPagedText("详细信息", notice); };
-        noticeClose = Button(statusBar, "×", () => { ClearNotice(); return Task.CompletedTask; }); noticeClose.ContentDescription = "收起提示"; noticeClose.LayoutParameters = new LinearLayout.LayoutParams(Dp(48), Dp(48)); noticeClose.Visibility = ViewStates.Gone;
-        root.AddView(new Space(this), new LinearLayout.LayoutParams(1, Dp(6)));
-        var body = new FrameLayout(this); root.AddView(body, new LinearLayout.LayoutParams(-1, 0, 1));
-        for (int i = 0; i < 4; i++)
+        BuildNotice();
+        var body = new FrameLayout(this);
+        root.AddView(body, new LinearLayout.LayoutParams(-1, 0, 1));
+        for (int i = 0; i <= SettingsPage; i++)
         {
-            var page = new LinearLayout(this) { Orientation = Orientation.Vertical, Visibility = ViewStates.Gone };
-            page.SetPadding(Dp(8), Dp(6), Dp(8), Dp(6)); page.Background = Surface(Dark ? "#172130" : "#FFFFFF");
-            body.AddView(page, new FrameLayout.LayoutParams(-1, -1)); pages.Add(page);
+            var page = Column();
+            page.Visibility = ViewStates.Gone;
+            body.AddView(page, new FrameLayout.LayoutParams(-1, -1));
+            pages.Add(page);
         }
-        appPanel = new FrameLayout(this) { Visibility = ViewStates.Gone, Clickable = true }; body.AddView(appPanel, new FrameLayout.LayoutParams(-1, -1));
-        BuildDevice(); BuildArtwork(); BuildJob(); BuildHistory();
-        bottomNavigation = Row(root); bottomNavigation.ContentDescription = "底部导航";
-        string[] titles = ["设备", "作品", "加工", "历史"];
-        int[] icons = [Android.Resource.Drawable.IcMenuManage, Android.Resource.Drawable.IcMenuGallery, Android.Resource.Drawable.IcMediaPlay, Android.Resource.Drawable.IcMenuRecentHistory];
-        for (int i = 0; i < titles.Length; i++)
-        {
-            int index = i; var button = Button(bottomNavigation, titles[i], () => { ShowPage(index); return Task.CompletedTask; });
-            var icon = GetDrawable(icons[i]); icon?.SetBounds(0, 0, Dp(20), Dp(20)); navigationIcons.Add(icon);
-            if (button.LayoutParameters is LinearLayout.LayoutParams dimensions) { dimensions.Height = Dp(56); button.LayoutParameters = dimensions; }
-            button.SetCompoundDrawables(null, icon, null, null); button.CompoundDrawablePadding = Dp(2); button.TextSize = 11; button.SetMinHeight(Dp(56)); navigation.Add(button);
-        }
-        root.SetOnApplyWindowInsetsListener(new AppInsets(this)); root.RequestApplyInsets();
-        ShowPage(Math.Clamp(savedInstanceState?.GetInt("currentPage", 0) ?? 0, 0, 3)); root.RequestFocus();
+        appPanel = new FrameLayout(this) { Visibility = ViewStates.Gone };
+        windowContent.AddView(appPanel, new FrameLayout.LayoutParams(-1, -1));
+        BuildDevice();
+        BuildArtwork();
+        BuildJob();
+        BuildHistory();
+        BuildSettings();
+        BuildDock();
+        root.SetOnApplyWindowInsetsListener(new AppInsets(this));
+        root.RequestApplyInsets();
+        ShowPage(Math.Clamp(savedInstanceState?.GetInt("currentPage", ProcessPage) ?? ProcessPage, 0, SettingsPage));
+        root.RequestFocus();
         if (Guid.TryParse(preferences.GetString("selectedJob", ""), out var savedId)) _ = RestoreSaved(savedId);
     }
     private sealed class AppInsets(MainActivity activity) : Java.Lang.Object, View.IOnApplyWindowInsetsListener
@@ -103,7 +102,8 @@ public sealed partial class MainActivity
                 top = insets.SystemWindowInsetTop; bottom = insets.SystemWindowInsetBottom; left = insets.SystemWindowInsetLeft; right = insets.SystemWindowInsetRight;
 #pragma warning restore CA1422
             }
-            activity.root.SetPadding(left + activity.Dp(8), top + activity.Dp(4), right + activity.Dp(8), bottom + activity.Dp(4));
+            activity.root.SetPadding(left, top, right, keyboard ? bottom : Math.Max(bottom, activity.Dp(28)));
+            activity.appPanel.SetPadding(left, top, right, bottom);
             activity.bottomNavigation.Visibility = keyboard ? ViewStates.Gone : ViewStates.Visible;
             foreach (var bar in activity.secondaryBars) bar.Visibility = keyboard ? ViewStates.Gone : ViewStates.Visible;
             activity.status.SetMaxLines(keyboard ? 1 : 2);
@@ -114,6 +114,7 @@ public sealed partial class MainActivity
     private TextView Label(LinearLayout parent, string text, float size = 14, int maxLines = 2)
     {
         var v = new TextView(this) { Text = text, TextSize = size, Ellipsize = TextUtils.TruncateAt.End };
+        v.SetIncludeFontPadding(false); v.Typeface = UiFont;
         v.SetMaxLines(maxLines); v.SetTextColor(TextColor); v.SetPadding(0, Dp(3), 0, Dp(3)); parent.AddView(v); return v;
     }
     private LinearLayout Row(LinearLayout parent)
@@ -122,22 +123,22 @@ public sealed partial class MainActivity
     {
         Label(page, title, 12, 1);
         var input = new EditText(this) { Text = preferences.GetString(key, value), Tag = key, ContentDescription = title, InputType = InputTypes.ClassNumber | InputTypes.NumberFlagDecimal, ImeOptions = ImeAction.Done, TextSize = 16 };
-        input.SetSingleLine(true); input.SetPadding(Dp(8), 0, Dp(8), 0); input.SetMinHeight(Dp(48));
+        input.Typeface = UiFont; input.SetSingleLine(true); input.SetPadding(Dp(8), 0, Dp(8), 0); input.SetMinHeight(Dp(48));
         input.TextChanged += (_, _) => { if (key is not ("baud" or "jogStep")) InvalidateDraft(); };
         input.EditorAction += (_, e) => { HideKeyboard(); e.Handled = true; };
         page.AddView(input, new LinearLayout.LayoutParams(-1, Dp(48))); savedInputs.Add(input); return input;
     }
     private CheckBox Check(LinearLayout parent, string title, bool value = false)
     {
-        var box = new CheckBox(this) { Text = title, Checked = value, TextSize = 13, ContentDescription = title }; box.SetMinHeight(Dp(48)); box.SetMaxLines(2);
-        box.CheckedChange += (_, _) => { if (!ReferenceEquals(box, confirmed) && !ReferenceEquals(box, showTravel)) InvalidateDraft(); }; parent.AddView(box); return box;
+        var box = new CheckBox(this) { Text = title, Checked = value, TextSize = 13, ContentDescription = title }; box.Typeface = UiFont; box.SetMinHeight(Dp(48)); box.SetMaxLines(2);
+        box.CheckedChange += (_, _) => { if (!ReferenceEquals(box, showTravel)) InvalidateDraft(); }; parent.AddView(box); return box;
     }
     private readonly HashSet<Button> runningActions = [];
     private void SetActionEnabled(Button button, bool enabled) => button.Enabled = enabled && !runningActions.Contains(button);
-    private Button Button(LinearLayout parent, string text, Func<Task> action, bool lockWhileRunning = true)
+    private Button Button(LinearLayout parent, string text, Func<Task> action, bool lockWhileRunning = true, bool primary = false)
     {
         var button = new Button(this) { Text = text, ContentDescription = text, TextSize = 13, Ellipsize = TextUtils.TruncateAt.End }; button.SetMaxLines(1);
-        StyleButton(button, text is "体验完整演示" or "开始加工" or "生成任务" or "授权并连接"); button.SetMinHeight(Dp(48));
+        StyleButton(button, primary || text is "体验完整演示" or "开始加工" or "生成任务" or "授权并连接"); button.SetMinHeight(Dp(48));
         var layout = new LinearLayout.LayoutParams(parent.Orientation == Orientation.Horizontal ? 0 : -1, Dp(48), parent.Orientation == Orientation.Horizontal ? 1 : 0);
         layout.SetMargins(Dp(2), Dp(3), Dp(2), Dp(3)); parent.AddView(button, layout);
         button.Click += async (_, _) =>
@@ -173,9 +174,14 @@ public sealed partial class MainActivity
     {
         bool changed = currentPage != index || pages[index].Visibility != ViewStates.Visible;
         ClosePanel(); currentPage = index; HideKeyboard();
-        for (int i = 0; i < pages.Count; i++) { ResetMotion(pages[i]); pages[i].Visibility = i == index ? ViewStates.Visible : ViewStates.Gone; StyleButton(navigation[i], i == index); navigationIcons[i]?.SetTint(i == index ? Android.Graphics.Color.White : TextColor); }
+        for (int i = 0; i < pages.Count; i++)
+        {
+            ResetMotion(pages[i]);
+            pages[i].Visibility = i == index ? ViewStates.Visible : ViewStates.Gone;
+        }
+        foreach (var (destination, button) in dockButtons) SetDockSelection(button, destination == index);
         if (changed) Reveal(pages[index]);
-        if (index == 3) RefreshHistory();
+        if (index == HistoryPage) RefreshHistory();
     }
     private LinearLayout[] Tabs(LinearLayout parent, string[] titles, out Action<int> select)
     {
@@ -193,7 +199,8 @@ public sealed partial class MainActivity
     }
     private void BuildDevice()
     {
-        var parts = Tabs(pages[0], ["连接", "定位", "参数", "维护"], out _); var p = parts[0];
+        AddPageTitle(pages[DevicePage], "设备连接");
+        var parts = Tabs(pages[DevicePage], ["连接", "定位", "参数", "维护"], out deviceTabs); var p = parts[0];
         details = Label(p, "USB OTG 直连设备，或体验内置演示", 12, 3);
         ports = Button(p, "选择 USB 串口", () =>
         {
@@ -225,7 +232,7 @@ public sealed partial class MainActivity
         row = Row(p); Button(row, "模拟报警", () => { Demo().InjectAlarm(); return Task.CompletedTask; }); Button(row, "模拟复位", () => { Demo().InjectReset(); return Task.CompletedTask; });
         row = Row(p); Button(row, "模拟断线", () => { Demo().InjectDisconnect(); return Task.CompletedTask; }); Button(row, "协议日志", () => { ShowPagedText("协议日志", string.Join('\n', Session().Log)); return Task.CompletedTask; });
         row = Row(p); Button(row, "导出日志", () => ExportDocument(22, "grbl-diagnostics.txt"));
-        Button(row, "关于", () => { ShowPagedText("GRBL Tool Mobile 0.7.1", "GPL-3.0-or-later\nOpenCV / OpenCvSharp / Sdcb：Apache-2.0\nUSBSerialForAndroid / SkiaSharp / Svg.Skia：MIT\nClipper2：Boost-1.0\nCyotek 抖动：MIT\n源码 github.com/DGHH-Skywalker/GRBL_Tool_mobile"); return Task.CompletedTask; });
+        Button(row, "关于", () => { ShowPagedText("GRBL Tool Mobile 0.8.0", "GPL-3.0-or-later\nOpenCV / OpenCvSharp / Sdcb：Apache-2.0\nUSBSerialForAndroid / SkiaSharp / Svg.Skia：MIT\nClipper2：Boost-1.0\nCyotek 抖动：MIT\n源码 github.com/DGHH-Skywalker/GRBL_Tool_mobile"); return Task.CompletedTask; });
     }
     private async Task ArmDevice() { if (await Ask("设备就绪", "确认设备配置、工作原点与工作区域？")) await Session().Arm(true); }
     private async Task DisconnectDevice()
@@ -234,17 +241,20 @@ public sealed partial class MainActivity
     }
     private void BuildArtwork()
     {
-        var parts = Tabs(pages[1], ["预览", "加工参数", "图像调整"], out artworkTabs); var p = parts[0];
+        AddPageTitle(pages[ArtworkPage], "图像处理");
+        var parts = Tabs(pages[ArtworkPage], ["预览", "加工参数", "图像调整"], out artworkTabs); var p = parts[0];
         artwork = Label(p, "导入作品，或在设备页体验完整演示", 13, 3);
         var frame = new FrameLayout(this); p.AddView(frame, new LinearLayout.LayoutParams(-1, 0, 1));
+        frame.Background = Card(); frame.ClipToOutline = true;
         canvas = new SKCanvasView(this) { ContentDescription = "加工路径预览" }; frame.AddView(canvas, new FrameLayout.LayoutParams(-1, -1));
-        previewHint = new TextView(this) { Text = "路径预览\n导入后生成任务", TextSize = 16, Gravity = GravityFlags.Center }; previewHint.SetTextColor(TextColor); frame.AddView(previewHint, new FrameLayout.LayoutParams(-1, -1));
+        previewHint = new TextView(this) { Text = "路径预览\n导入后生成任务", TextSize = 16, Gravity = GravityFlags.Center }; previewHint.SetTextColor(SecondaryText); frame.AddView(previewHint, new FrameLayout.LayoutParams(-1, -1));
         canvas.PaintSurface += (_, e) => DrawPreview(e); WirePreviewTouch();
         var row = Row(p); importButton = Button(row, "导入作品", ChooseImport); Button(row, "适合屏幕", () => { zoom = 1; panX = panY = 0; canvas.Invalidate(); return Task.CompletedTask; });
         showTravel = Check(row, "显示空移", preferences.GetBoolean("showTravel", false)); showTravel.TextSize = 11; showTravel.LayoutParameters = new LinearLayout.LayoutParams(0, Dp(48), 1);
         showTravel.CheckedChange += (_, _) => { canvas.Invalidate(); jobCanvas?.Invalidate(); };
         row = Row(p); generateButton = Button(row, "生成任务", async () => { if (converting) conversion?.Cancel(); else await Prepare(); }, lockWhileRunning: false); Button(row, "去加工", () => { ShowPage(2); return Task.CompletedTask; });
         BuildArtworkForms(parts[1], parts[2]);
+        artworkSetupActions = Row(parts[2]);
     }
     private void WirePreviewTouch()
     {
@@ -266,22 +276,11 @@ public sealed partial class MainActivity
             e.Handled = true;
         };
     }
-    private void BuildJob()
-    {
-        var p = pages[2]; jobSummary = Label(p, "先导入作品并生成任务", 14, 3);
-        jobCanvas = new SKCanvasView(this) { ContentDescription = "任务路径" }; p.AddView(jobCanvas, new LinearLayout.LayoutParams(-1, 0, 1)); jobCanvas.PaintSurface += (_, e) => DrawPreview(e);
-        executionText = Label(p, "等待开始", 13, 2); jobProgress = new ProgressBar(this, null, Android.Resource.Attribute.ProgressBarStyleHorizontal) { Max = 1000 }; p.AddView(jobProgress, new LinearLayout.LayoutParams(-1, Dp(6)));
-        confirmed = Check(p, "已检查现场、工作原点与加工参数");
-        var row = Row(p);
-        startButton = Button(row, "开始加工", async () => { if (!confirmed.Checked) throw new InvalidOperationException("请完成加工确认"); await StartSelected(false); });
-        frameButton = Button(row, "范围预跑", async () => { if (!confirmed.Checked) throw new InvalidOperationException("请完成范围确认"); await StartSelected(true); });
-        row = Row(p); pauseButton = Button(row, "暂停", () => { var s = Session(); return s.Pause(s.Snapshot.Execution?.ExecutionId ?? Guid.Empty); });
-        resumeButton = Button(row, "继续", async () => { var s = Session(); var id = s.Snapshot.Execution?.ExecutionId ?? Guid.Empty; if (await Ask("继续加工", "确认当前现场状态允许继续？")) await s.Resume(id, true); });
-        cancelButton = Button(p, "取消加工", async () => { var s = Session(); var id = s.Snapshot.Execution?.ExecutionId ?? Guid.Empty; if (await Ask("取消加工", "发送保持并复位控制器，结束当前执行？")) await s.Cancel(id); });
-    }
     private void BuildHistory()
     {
-        var parts = Tabs(pages[3], ["任务库", "执行记录"], out _);
+        var page = pages[HistoryPage];
+        AddPageTitle(page, "历史记录", 27);
+        var parts = Tabs(page, ["任务库", "执行记录"], out _);
         libraryCards = new LinearLayout(this) { Orientation = Orientation.Vertical }; parts[0].AddView(libraryCards, new LinearLayout.LayoutParams(-1, 0, 1));
         var row = Row(parts[0]); libraryPager = row; libraryPrevious = Button(row, "上一页", () => { libraryIndex = Math.Max(0, libraryIndex - 1); RenderHistory(); return Task.CompletedTask; }); libraryPage = Label(row, "1/1", 12, 1); libraryNext = Button(row, "下一页", () => { libraryIndex++; RenderHistory(); return Task.CompletedTask; });
         row = Row(parts[0]); Button(row, "导出任务", () => { if (selected is null) throw new InvalidOperationException("请先选择任务"); return ExportDocument(21, Path.ChangeExtension(selected.Name, ".nc")); });
@@ -309,22 +308,22 @@ public sealed partial class MainActivity
             var data = await Task.Run(() => (Jobs: library.List(), Executions: executions.History()));
             if (IsDestroyed) return;
             cachedJobs = data.Jobs; cachedExecutions = data.Executions; historyDataVersion++;
-            if (currentPage == 3 && !PanelVisible) RenderHistory();
+            if (currentPage == HistoryPage && !PanelVisible) RenderHistory();
         }
         catch (Exception e) { if (!IsDestroyed) ShowError(e.Message); }
         finally { historyLoading = false; if (historyReloadPending && !IsDestroyed) { historyReloadPending = false; RefreshHistory(); } }
     }
     private void ScheduleHistoryRender()
     {
-        if (historyRenderPending || IsDestroyed || currentPage != 3 || PanelVisible) return;
+        if (historyRenderPending || IsDestroyed || currentPage != HistoryPage || PanelVisible) return;
         historyRenderPending = true;
-        root.Post(() => { historyRenderPending = false; if (!IsDestroyed && currentPage == 3 && !PanelVisible) RenderHistory(); });
+        root.Post(() => { historyRenderPending = false; if (!IsDestroyed && currentPage == HistoryPage && !PanelVisible) RenderHistory(); });
     }
     private void RenderHistory()
     {
         var jobs = cachedJobs; var entries = cachedExecutions;
-        int libraryCount = HistoryCapacity(libraryCards, libraryPager, jobs.Count, libraryCardHeight, false);
-        int historyCount = HistoryCapacity(historyCards, historyPager, entries.Count, historyCardHeight, true);
+        int libraryCount = HistoryCapacity(libraryCards, libraryPager, jobs.Count, libraryCardHeight);
+        int historyCount = HistoryCapacity(historyCards, historyPager, entries.Count, historyCardHeight);
         libraryIndex = Math.Clamp(libraryIndex, 0, Math.Max(0, (jobs.Count - 1) / libraryCount)); historyIndex = Math.Clamp(historyIndex, 0, Math.Max(0, (entries.Count - 1) / historyCount));
         var libraryKey = (historyDataVersion, libraryIndex, libraryCount); var historyKey = (historyDataVersion, historyIndex, historyCount);
         if (renderedLibrary != libraryKey)
@@ -332,8 +331,15 @@ public sealed partial class MainActivity
         renderedLibrary = libraryKey; libraryCards.RemoveAllViews();
         foreach (var job in jobs.Skip(libraryIndex * libraryCount).Take(libraryCount))
         {
-            var card = new LinearLayout(this) { Orientation = Orientation.Vertical }; libraryCards.AddView(card, new LinearLayout.LayoutParams(-1, -2));
-            Button(card, job.Name, async () => { long generation = artworkLoadGeneration + 1; await LoadSaved(job.Id); if (generation == artworkLoadGeneration) { ShowPage(1); artworkTabs(0); } }); Label(card, $"{job.CreatedAt.ToLocalTime():MM-dd HH:mm} · {job.Hash[..12]}", 12, 1);
+                var card = HistoryCard(libraryCards, job.Name, job.CreatedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm"), job);
+            var open = Button(card, "打开作品", async () =>
+            {
+                long generation = artworkLoadGeneration + 1;
+                await LoadSaved(job.Id);
+                if (generation == artworkLoadGeneration && selected?.Id == job.Id) ShowPage(ProcessPage);
+            });
+            open.ContentDescription = job.Name;
+            CompactHistoryAction(open);
         }
         if (jobs.Count == 0) Label(libraryCards, "生成任务后显示在这里");
         }
@@ -342,9 +348,13 @@ public sealed partial class MainActivity
         renderedHistory = historyKey; historyCards.RemoveAllViews();
         foreach (var entry in entries.Skip(historyIndex * historyCount).Take(historyCount))
         {
-            var card = new LinearLayout(this) { Orientation = Orientation.Vertical }; historyCards.AddView(card, new LinearLayout.LayoutParams(-1, -2));
-            Label(card, entry.JobName ?? entry.Id.ToString()[..8], 14, 1); Label(card, $"{StateName(entry.State)} · {entry.AcknowledgedLines}/{entry.TotalLines} 行", 12, 1);
-            Button(card, "执行详情", () => { ShowPagedText("执行详情", $"{entry.JobName}\n{StateName(entry.State)} · {entry.AcknowledgedLines}/{entry.TotalLines} 行\n{entry.StartedAt}\n{entry.Parameters}\n{entry.Hash}\n{entry.Error}"); return Task.CompletedTask; });
+            var card = HistoryCard(historyCards, entry.JobName ?? entry.Id.ToString()[..8],
+                $"{StateName(entry.State)} · {entry.AcknowledgedLines}/{entry.TotalLines} 行", null);
+            CompactHistoryAction(Button(card, "执行详情", () =>
+            {
+                ShowPagedText("执行详情", $"{entry.JobName}\n{StateName(entry.State)} · {entry.AcknowledgedLines}/{entry.TotalLines} 行\n{entry.StartedAt}\n{entry.Parameters}\n{entry.Hash}\n{entry.Error}");
+                return Task.CompletedTask;
+            }));
         }
         if (entries.Count == 0) Label(historyCards, "开始加工后显示执行记录");
         }
@@ -353,9 +363,9 @@ public sealed partial class MainActivity
         historyPrevious.Visibility = historyIndex == 0 ? ViewStates.Invisible : ViewStates.Visible; historyNext.Visibility = (historyIndex + 1) * historyCount >= entries.Count ? ViewStates.Invisible : ViewStates.Visible;
         MeasureHistoryCards();
     }
-    private int HistoryCapacity(LinearLayout cards, LinearLayout pager, int total, int measured, bool execution)
+    private int HistoryCapacity(LinearLayout cards, LinearLayout pager, int total, int measured)
     {
-        int card = measured > 0 ? measured : Dp(execution ? 108 : 80);
+        int card = (measured > 0 ? measured : Dp(104)) + Dp(10);
         int height = cards.Height > 0 ? cards.Height : Dp(Math.Max(160, Resources!.Configuration!.ScreenHeightDp - 250));
         height += pager.Visibility == ViewStates.Visible ? pager.Height : 0;
         bool fits = (long)total * card <= height;
@@ -366,10 +376,10 @@ public sealed partial class MainActivity
     {
         libraryCards.Post(() =>
         {
-            int a = libraryCards.GetChildAt(0) is LinearLayout libraryCard ? libraryCard.Height : 0, b = historyCards.GetChildAt(0) is LinearLayout historyCard ? historyCard.Height : 0;
+            int a = libraryCards.GetChildAt(0) is FrameLayout libraryCard ? libraryCard.Height : 0, b = historyCards.GetChildAt(0) is FrameLayout historyCard ? historyCard.Height : 0;
             bool changed = a > 0 && libraryCardHeight != a || b > 0 && historyCardHeight != b;
             if (a > 0) libraryCardHeight = a; if (b > 0) historyCardHeight = b;
-            if (changed && currentPage == 3 && !PanelVisible) RenderHistory();
+            if (changed && currentPage == HistoryPage && !PanelVisible) RenderHistory();
         });
     }
     protected override void OnSaveInstanceState(Bundle outState)

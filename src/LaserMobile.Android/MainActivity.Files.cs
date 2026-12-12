@@ -35,10 +35,30 @@ public sealed partial class MainActivity
 #pragma warning restore CA1422
         }
         ++artworkLoadGeneration;
-        Choices("导入作品", ["位图 · PNG / JPG / WebP / BMP", "矢量 · SVG", "加工文件 · NC / G-code / GC / NGC / TAP / CNC"], index =>
-            OpenPicker(index switch { 0 => ImportKind.Bitmap, 1 => ImportKind.Svg, _ => ImportKind.Gcode }));
+        var screen = OpenPanel("选择图片源", dialog: true);
+        var subtitle = Label(screen, "从图库或历史记录中导入", 16, 2);
+        subtitle.Gravity = Android.Views.GravityFlags.Center;
+        Gap(screen, 6);
+        AddImportSource(screen, "图库", Resource.Drawable.ic_gallery, () => OpenPicker(ImportKind.Bitmap));
+        Gap(screen, 12);
+        AddImportSource(screen, "历史记录", Resource.Drawable.ic_history, () =>
+        {
+            ShowPage(HistoryPage);
+            return Task.CompletedTask;
+        });
+        var extra = Row(screen);
+        Button(extra, "导入文件", OpenArtworkDocuments);
+        var cancel = Button(extra, "取消", () => { ClosePanel(); return Task.CompletedTask; });
+        cancel.ContentDescription = "返回";
         return Task.CompletedTask;
     }
+    private Task OpenArtworkDocuments()
+    {
+        Choices("导入文件", ["矢量 · SVG", "加工文件 · NC / G-code / GC / NGC / TAP / CNC"],
+            index => OpenPicker(index == 0 ? ImportKind.Svg : ImportKind.Gcode));
+        return Task.CompletedTask;
+    }
+
     private Task OpenPicker(ImportKind kind)
     {
         if (importing || converting || pendingImport is not null || pendingExportFile is not null) throw new InvalidOperationException("请先完成或取消当前导入、导出或生成");
@@ -90,7 +110,7 @@ public sealed partial class MainActivity
         {
             await Task.Run(async () =>
             {
-                string content = job is not null ? library.Read(job.Id).Content : "GRBL Tool Mobile 0.7.1\n" + (snapshot?.ToString() ?? "Disconnected") + "\n" + string.Join('\n', log);
+                string content = job is not null ? library.Read(job.Id).Content : "GRBL Tool Mobile 0.8.0\n" + (snapshot?.ToString() ?? "Disconnected") + "\n" + string.Join('\n', log);
                 await File.WriteAllTextAsync(file, content, new UTF8Encoding(false));
             });
             if (IsDestroyed) { ClearPendingExport(); return; }
@@ -172,9 +192,20 @@ public sealed partial class MainActivity
                     if (preset.Usb is { } usb) SaveUsbSettings(usb);
                     artwork.Text = previous; ShowMessage("配置已导入", preset.DisplayName + "\n请读取设备配置后核对"); return;
                 }
+                var oldThumbnail = sourceThumbnail;
+                sourceThumbnail = accepted.Kind == ImportKind.Bitmap
+                    ? await Task.Run(() => DecodeSourceThumbnail(accepted.Bytes))
+                    : null;
+                oldThumbnail?.Dispose();
+                if (IsDestroyed)
+                {
+                    sourceThumbnail?.Dispose();
+                    sourceThumbnail = null;
+                    return;
+                }
                 source = accepted.Bytes; sourceName = accepted.Name; selected = null; prepared = null; preview?.Dispose(); preview = null; imagePreparation = null; quarterTurns = 0; ClearNotice();
                 InvalidateDraft(); zoom = 1; panX = panY = 0; artwork.Text = $"{sourceName}\n已检查 · {source.Length / 1000.0:0.#} KB";
-                canvas.Invalidate(); jobCanvas?.Invalidate(); ShowPage(1); artworkTabs(0);
+                canvas.Invalidate(); jobCanvas?.Invalidate(); if (currentPage != ProcessPage) { ShowPage(ArtworkPage); artworkTabs(0); }
             }
             else
             {
