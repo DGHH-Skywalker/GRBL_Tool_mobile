@@ -215,11 +215,17 @@ public sealed partial class MainActivity : Activity
             }
         }
         if (prepared is null || e.Info.Width < 42 || e.Info.Height < 42) return;
-        float w = (float)Math.Max(1, prepared.MaxX - prepared.MinX), h = (float)Math.Max(1, prepared.MaxY - prepared.MinY);
+        float w = (float)Math.Max(.001, prepared.MaxX - prepared.MinX);
+        float h = (float)Math.Max(.001, prepared.MaxY - prepared.MinY);
         float scale = Math.Min((e.Info.Width - 40) / w, (e.Info.Height - 40) / h) * zoom;
-        c.Translate(20 + panX, e.Info.Height - 20 + panY); c.Scale(scale, -scale); c.Translate((float)-prepared.MinX, (float)-prepared.MinY);
-        var viewport = new SKRect((float)prepared.MinX + (-20 - panX) / scale, (float)prepared.MinY + (-20 + panY) / scale,
-            (float)prepared.MinX + (e.Info.Width - 20 - panX) / scale, (float)prepared.MinY + (e.Info.Height - 20 + panY) / scale);
+        float x = (e.Info.Width - w * scale) / 2 + panX;
+        float y = (e.Info.Height + h * scale) / 2 + panY;
+        float minX = (float)prepared.MinX, minY = (float)prepared.MinY;
+        c.Translate(x, y);
+        c.Scale(scale, -scale);
+        c.Translate(-minX, -minY);
+        var viewport = new SKRect(minX - x / scale, minY + (y - e.Info.Height) / scale,
+            minX + (e.Info.Width - x) / scale, minY + y / scale);
         preview?.Draw(c, viewport, scale, showTravel.Checked);
     }
     protected override void OnResume()
@@ -241,7 +247,7 @@ public sealed partial class MainActivity : Activity
         var snapshot = CurrentSession()?.Snapshot;
         var execution = snapshot?.Execution; bool active = SessionMonitor.Active(execution?.State);
         bool ready = selected is not null && draft.IsCurrent && !converting && !importing && pendingImport is null && !active && snapshot is { Connection: "Connected", Machine: "Idle", IsArmed: true };
-        SetActionEnabled(startButton, !active && !importing && pendingImport is null);
+        SetActionEnabled(startButton, !active && !importing && pendingImport is null && (prepared is null || draft.IsCurrent));
         SetActionEnabled(frameButton, ready);
         SetActionEnabled(pauseButton, execution?.State is ExecutionState.Running or ExecutionState.Draining);
         SetActionEnabled(resumeButton, execution?.State == ExecutionState.Paused);

@@ -27,14 +27,14 @@ public sealed partial class MainActivity
         appPanel.SetBackgroundColor(Android.Graphics.Color.ParseColor(dialog ? "#43000000" : PageColor));
         var screen = Column();
         screen.Clickable = true;
-        screen.Background = Card(24);
+        screen.Background = Card(20);
         screen.SetPadding(Dp(dialog ? 16 : 18), Dp(12), Dp(dialog ? 16 : 18), Dp(12));
         var layout = new FrameLayout.LayoutParams(-1, dialog ? -2 : -1, GravityFlags.Center)
         { LeftMargin = Dp(dialog ? 27 : 16), RightMargin = Dp(dialog ? 27 : 16) };
         appPanel.AddView(screen, layout);
         var heading = Label(screen, title, dialog ? 20 : 24, 2);
         heading.Gravity = GravityFlags.Center;
-        heading.Typeface = Android.Graphics.Typeface.Create(UiFont, Android.Graphics.TypefaceStyle.Bold);
+        heading.Typeface = BoldFont;
         if (dialog) heading.SetMinHeight(Dp(28));
         if (OperatingSystem.IsAndroidVersionAtLeast(33))
         {
@@ -63,7 +63,12 @@ public sealed partial class MainActivity
     }
     private sealed class PanelBack(Action action) : Java.Lang.Object, Android.Window.IOnBackInvokedCallback { public void OnBackInvoked() => action(); }
 #pragma warning disable CS0672, CA1422
-    public override void OnBackPressed() { if (PanelVisible) ClosePanel(); else base.OnBackPressed(); }
+    public override void OnBackPressed()
+    {
+        if (PanelVisible) ClosePanel();
+        else if (currentPage != ProcessPage) ShowPage(ProcessPage);
+        else base.OnBackPressed();
+    }
 #pragma warning restore CS0672, CA1422
     private Task<bool> Ask(string title, string message)
     {

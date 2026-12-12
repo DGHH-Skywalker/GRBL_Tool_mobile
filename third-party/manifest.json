@@ -1,5 +1,21 @@
 {
   "projectLicense": "GPL-3.0-or-later",
+  "bundledFonts": [
+    {
+      "component": "HarmonyOS Sans SC Regular, Medium and Bold",
+      "copyright": "Copyright 2021 Huawei Device Co., Ltd.",
+      "repository": "https://github.com/ajacocks/harmonyos-sans-font",
+      "commit": "33172a5f6b9122f2310a6a26c64f7f64e38a8456",
+      "license": "HarmonyOS Sans Fonts License Agreement",
+      "notice": "third-party/notices/HarmonyOS-Sans-LICENSE.txt",
+      "directory": "src/LaserMobile.Android/Assets/fonts",
+      "sha256": {
+        "HarmonyOS_Sans_SC_Regular.ttf": "297b088424be212207df2ce8b98e335468b782aa6b96832af0b8b773d711e2b1",
+        "HarmonyOS_Sans_SC_Medium.ttf": "6ed1553edccddc48eb27ff25d134a4a715cf54211238d4840b3038576cba1944",
+        "HarmonyOS_Sans_SC_Bold.ttf": "43a424b85e47fb53a17b3b32026a71801f86f8e022ca6798d186b47d39fa5f01"
+      }
+    }
+  ],
   "copiedUpstreamSource": [
     {
       "component": "desktop CsPotrace core",

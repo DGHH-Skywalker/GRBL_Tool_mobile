@@ -4,6 +4,7 @@ Project source: GPL-3.0-or-later. The mobile CAM adapters derive from LaserGRBL 
 
 | Dependency | License | Source |
 |---|---|---|
+| HarmonyOS Sans SC (Regular / Medium / Bold) | Huawei HarmonyOS Sans Fonts License Agreement | Copyright 2021 Huawei Device Co., Ltd.; unmodified application assets. License in third-party/notices/HarmonyOS-Sans-LICENSE.txt |
 | UsbSerialForAndroid | MIT | https://github.com/anotherlab/UsbSerialForAndroid |
 | SkiaSharp / native Skia | MIT / bundled upstream notices | https://github.com/mono/SkiaSharp |
 | Microsoft.Data.Sqlite | MIT | https://github.com/dotnet/efcore |

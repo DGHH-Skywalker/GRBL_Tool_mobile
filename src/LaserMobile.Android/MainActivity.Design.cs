@@ -16,14 +16,18 @@ public sealed partial class MainActivity
 {
     private const int DevicePage = 0, ArtworkPage = 1, ProcessPage = 2, HistoryPage = 3, SettingsPage = 4;
     private const string Accent = "#0A59F7";
-    private string PageColor => Dark ? "#151618" : "#F1F3F5";
+    private string PageColor => Dark ? "#151618" : "#FCFCFC";
     private string CardColor => Dark ? "#25272B" : "#FFFFFF";
     private string QuietColor => Dark ? "#303238" : "#F1F3F5";
     private string ActionColor => Dark ? "#92B7FF" : Accent;
     private Color TextColor => Color.ParseColor(Dark ? "#F2F3F5" : "#E5000000");
     private Color SecondaryText => Color.ParseColor(Dark ? "#B5B8C0" : "#99000000");
-    private Typeface? uiTypeface;
-    private Typeface UiFont => uiTypeface ??= Typeface.Create("sans-serif", TypefaceStyle.Normal)!;
+    private Typeface? regularFont, mediumFont, boldFont;
+    private Typeface UiFont => regularFont ??= LoadFont("Regular");
+    private Typeface MediumFont => mediumFont ??= LoadFont("Medium");
+    private Typeface BoldFont => boldFont ??= LoadFont("Bold");
+
+    private Typeface LoadFont(string weight) => Typeface.CreateFromAsset(Assets!, $"fonts/HarmonyOS_Sans_SC_{weight}.ttf")!;
     private Button processConnection = null!, homeImport = null!;
     private TextView processName = null!, processDetail = null!, processHint = null!;
     private LinearLayout processControls = null!, processOperations = null!;
@@ -56,7 +60,7 @@ public sealed partial class MainActivity
         button.Background = new RippleDrawable(ColorStateList.ValueOf(Color.ParseColor("#260A59F7")), background, Surface("#FFFFFF", 20));
         button.SetTextColor(new ColorStateList([DisabledState, []],
             [SecondaryText.ToArgb(), Color.ParseColor(primary ? "#FFFFFF" : ActionColor).ToArgb()]));
-        button.Typeface = Typeface.Create(UiFont, TypefaceStyle.Bold);
+        button.Typeface = MediumFont;
         button.StateListAnimator = null;
         button.Elevation = 0;
         button.SetAllCaps(false);
@@ -71,7 +75,7 @@ public sealed partial class MainActivity
     {
         page.SetPadding(Dp(gutter), 0, Dp(gutter), 0);
         var heading = Label(page, title, 28, 1);
-        heading.Typeface = Typeface.Create(UiFont, TypefaceStyle.Bold);
+        heading.Typeface = BoldFont;
         heading.Gravity = GravityFlags.Center;
         heading.LayoutParameters = new LinearLayout.LayoutParams(-1, Dp(62));
     }
@@ -157,7 +161,7 @@ public sealed partial class MainActivity
         var captions = Column();
         metadata.AddView(captions, new LinearLayout.LayoutParams(0, -2, 1) { LeftMargin = Dp(12) });
         processName = Label(captions, "尚未导入作品", 14, 1);
-        processName.Typeface = Typeface.Create(UiFont, TypefaceStyle.Bold);
+        processName.Typeface = MediumFont;
         processName.SetPadding(0, 0, 0, 0);
         processDetail = Label(captions, "从图库或历史记录导入", 12, 1);
         processDetail.SetPadding(0, Dp(2), 0, 0);
@@ -223,6 +227,8 @@ public sealed partial class MainActivity
         left.LayoutParameters = new LinearLayout.LayoutParams(0, Dp(66), 1) { RightMargin = Dp(8) };
         right.LayoutParameters = new LinearLayout.LayoutParams(0, Dp(66), 1) { LeftMargin = Dp(8) };
         left.TextSize = right.TextSize = 16;
+        left.Elevation = Dp(3);
+        right.Elevation = Dp(3);
     }
 
     private async Task StartFromHome()
@@ -230,6 +236,8 @@ public sealed partial class MainActivity
         if (source is null) { await ChooseImport(); return; }
         if (converting) throw new InvalidOperationException("任务正在生成，请稍候");
         if (importing || pendingImport is not null) throw new InvalidOperationException("请先完成图片导入");
+        if (prepared is not null && !draft.IsCurrent)
+            throw new InvalidOperationException("参数已更新，请在图像处理中重新生成任务");
         if (!draft.IsCurrent) await Prepare();
         var snapshot = CurrentSession()?.Snapshot;
         if (snapshot is not { Connection: "Connected", Machine: "Idle", IsArmed: true })
@@ -291,8 +299,8 @@ public sealed partial class MainActivity
         Setting(page, "历史记录", "打开已保存的作品与执行详情", () => ShowPage(HistoryPage));
         Setting(page, "图像与加工参数", "算法、尺寸和图像调整", () => { ShowPage(ArtworkPage); artworkTabs(1); });
         Setting(page, "设备诊断", "USB、串口与控制器维护", () => { ShowPage(DevicePage); deviceTabs(3); });
-        Setting(page, "关于", "版本与开源许可证", () => ShowPagedText("GRBL Tool Mobile 0.8.0",
-            "GPL-3.0-or-later\nOpenCV / OpenCvSharp / Sdcb：Apache-2.0\nUSBSerialForAndroid / SkiaSharp / Svg.Skia：MIT\nClipper2：Boost-1.0\nCyotek：MIT"));
+        Setting(page, "关于", "界面使用 HarmonyOS Sans SC", () => ShowPagedText("GRBL Tool Mobile 0.8.0",
+            "界面使用 HarmonyOS Sans SC\n© 2021 Huawei Device Co., Ltd.\nGPL-3.0-or-later\nOpenCV / OpenCvSharp / Sdcb：Apache-2.0\nUSBSerialForAndroid / SkiaSharp / Svg.Skia：MIT\nClipper2：Boost-1.0\nCyotek：MIT"));
     }
 
     private void Setting(LinearLayout page, string title, string detail, Action open)
@@ -325,7 +333,7 @@ public sealed partial class MainActivity
         card.SetPadding(Dp(22), Dp(6), Dp(18), 0);
         frame.AddView(card, new FrameLayout.LayoutParams(-1, -1));
         var heading = Label(card, title, 16, 1);
-        heading.Typeface = Typeface.Create(UiFont, TypefaceStyle.Bold);
+        heading.Typeface = MediumFont;
         var row = Row(card);
         row.LayoutParameters = new LinearLayout.LayoutParams(-1, Dp(52));
         var icon = AddIcon(row, Resource.Drawable.ic_file, 32, Color.ParseColor(ActionColor));
@@ -367,10 +375,13 @@ public sealed partial class MainActivity
         finally { thumbnailWork.Release(); }
     }
 
+    private RippleDrawable TransparentButton() =>
+        new(ColorStateList.ValueOf(Color.ParseColor("#170A59F7")), null, Surface("#FFFFFF", 20));
+
     private void CompactHistoryAction(Button button)
     {
         button.LayoutParameters = new LinearLayout.LayoutParams(-1, -1);
-        button.Background = new RippleDrawable(ColorStateList.ValueOf(Color.ParseColor("#170A59F7")), null, Surface("#FFFFFF", 20));
+        button.Background = TransparentButton();
         button.SetPadding(Dp(22), 0, Dp(18), Dp(5));
         button.SetMinHeight(0);
         button.TextSize = 13;

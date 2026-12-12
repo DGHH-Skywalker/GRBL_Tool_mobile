@@ -28,6 +28,7 @@ public sealed partial class MainActivity
     private Action<int> artworkTabs = _ => { };
     private readonly Dictionary<int, Button> dockButtons = [];
     private Action<int> deviceTabs = _ => { };
+    private Action<bool> historyMode = _ => { };
     private readonly List<LinearLayout> secondaryBars = [];
     private LinearLayout artworkSetupActions = null!;
     private bool importing;
@@ -181,7 +182,11 @@ public sealed partial class MainActivity
         }
         foreach (var (destination, button) in dockButtons) SetDockSelection(button, destination == index);
         if (changed) Reveal(pages[index]);
-        if (index == HistoryPage) RefreshHistory();
+        if (index == HistoryPage)
+        {
+            if (changed) historyMode(false);
+            RefreshHistory();
+        }
     }
     private LinearLayout[] Tabs(LinearLayout parent, string[] titles, out Action<int> select)
     {
@@ -232,7 +237,7 @@ public sealed partial class MainActivity
         row = Row(p); Button(row, "模拟报警", () => { Demo().InjectAlarm(); return Task.CompletedTask; }); Button(row, "模拟复位", () => { Demo().InjectReset(); return Task.CompletedTask; });
         row = Row(p); Button(row, "模拟断线", () => { Demo().InjectDisconnect(); return Task.CompletedTask; }); Button(row, "协议日志", () => { ShowPagedText("协议日志", string.Join('\n', Session().Log)); return Task.CompletedTask; });
         row = Row(p); Button(row, "导出日志", () => ExportDocument(22, "grbl-diagnostics.txt"));
-        Button(row, "关于", () => { ShowPagedText("GRBL Tool Mobile 0.8.0", "GPL-3.0-or-later\nOpenCV / OpenCvSharp / Sdcb：Apache-2.0\nUSBSerialForAndroid / SkiaSharp / Svg.Skia：MIT\nClipper2：Boost-1.0\nCyotek 抖动：MIT\n源码 github.com/DGHH-Skywalker/GRBL_Tool_mobile"); return Task.CompletedTask; });
+        Button(row, "关于", () => { ShowPagedText("GRBL Tool Mobile 0.8.0", "界面使用 HarmonyOS Sans SC\nGPL-3.0-or-later\nOpenCV / OpenCvSharp / Sdcb：Apache-2.0\nUSBSerialForAndroid / SkiaSharp / Svg.Skia：MIT\nClipper2：Boost-1.0\nCyotek 抖动：MIT\n源码 github.com/DGHH-Skywalker/GRBL_Tool_mobile"); return Task.CompletedTask; });
     }
     private async Task ArmDevice() { if (await Ask("设备就绪", "确认设备配置、工作原点与工作区域？")) await Session().Arm(true); }
     private async Task DisconnectDevice()
@@ -279,8 +284,40 @@ public sealed partial class MainActivity
     private void BuildHistory()
     {
         var page = pages[HistoryPage];
-        AddPageTitle(page, "历史记录", 27);
-        var parts = Tabs(page, ["任务库", "执行记录"], out _);
+        page.SetPadding(Dp(27), 0, Dp(27), 0);
+        var header = new FrameLayout(this);
+        page.AddView(header, new LinearLayout.LayoutParams(-1, Dp(62)));
+        var titleGroup = Column();
+        header.AddView(titleGroup, new FrameLayout.LayoutParams(-1, -1));
+        AddPageTitle(titleGroup, "历史记录", 0);
+        var modeGroup = Column();
+        header.AddView(modeGroup, new FrameLayout.LayoutParams(Dp(48), -1, GravityFlags.Right | GravityFlags.CenterVertical));
+        bool executionMode = false;
+        var mode = Button(modeGroup, "执行记录", () =>
+        {
+            historyMode(!executionMode);
+            return Task.CompletedTask;
+        });
+        mode.Text = "";
+        mode.Background = TransparentButton();
+        var modeIcon = GetDrawable(Resource.Drawable.ic_history)!.Mutate();
+        modeIcon.SetBounds(0, 0, Dp(24), Dp(24));
+        modeIcon.SetTint(Android.Graphics.Color.ParseColor(ActionColor));
+        mode.SetPadding(Dp(10), 0, 0, 0);
+        mode.SetCompoundDrawables(modeIcon, null, null, null);
+        Gap(page, 5);
+        var frame = new FrameLayout(this);
+        page.AddView(frame, new LinearLayout.LayoutParams(-1, 0, 1));
+        var parts = new[] { Column(), Column() };
+        foreach (var part in parts) frame.AddView(part, new FrameLayout.LayoutParams(-1, -1));
+        historyMode = execution =>
+        {
+            executionMode = execution;
+            parts[0].Visibility = execution ? ViewStates.Gone : ViewStates.Visible;
+            parts[1].Visibility = execution ? ViewStates.Visible : ViewStates.Gone;
+            mode.ContentDescription = execution ? "任务库" : "执行记录";
+            ScheduleHistoryRender();
+        };
         libraryCards = new LinearLayout(this) { Orientation = Orientation.Vertical }; parts[0].AddView(libraryCards, new LinearLayout.LayoutParams(-1, 0, 1));
         var row = Row(parts[0]); libraryPager = row; libraryPrevious = Button(row, "上一页", () => { libraryIndex = Math.Max(0, libraryIndex - 1); RenderHistory(); return Task.CompletedTask; }); libraryPage = Label(row, "1/1", 12, 1); libraryNext = Button(row, "下一页", () => { libraryIndex++; RenderHistory(); return Task.CompletedTask; });
         row = Row(parts[0]); Button(row, "导出任务", () => { if (selected is null) throw new InvalidOperationException("请先选择任务"); return ExportDocument(21, Path.ChangeExtension(selected.Name, ".nc")); });
@@ -295,6 +332,7 @@ public sealed partial class MainActivity
         Button(parts[1], "刷新记录", () => { RefreshHistory(); return Task.CompletedTask; });
         libraryCards.LayoutChange += (_, _) => ScheduleHistoryRender();
         historyCards.LayoutChange += (_, _) => ScheduleHistoryRender();
+        historyMode(false);
     }
     private void RefreshHistory()
     {

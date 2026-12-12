@@ -16,6 +16,8 @@
     <ProjectReference Include="../LaserMobile.Persistence/LaserMobile.Persistence.csproj" />
     <ProjectReference Include="../LaserMobile.Cam/LaserMobile.Cam.csproj" />
     <ProjectReference Include="../LaserMobile.Extensions.Xingguang/LaserMobile.Extensions.Xingguang.csproj" />
+    <AndroidAsset Remove="Assets/fonts/*.ttf" />
+    <AndroidAsset Include="Assets/fonts/*.ttf" Link="fonts/%(Filename)%(Extension)" />
     <AndroidAsset Include="../../third-party/notices/*" Link="licenses/%(Filename)%(Extension)" />
     <AndroidAsset Include="../../THIRD_PARTY_NOTICES.md" Link="licenses/THIRD_PARTY_NOTICES.md" />
     <PackageReference Include="UsbSerialForAndroid" />

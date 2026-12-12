@@ -279,6 +279,8 @@ try:
     tap("导航 · 加工")
     tap("开始加工")
     wait("操作确认")
+    wait("实际任务预览", exact=True)
+    assert find("确认").get("enabled") == "false"
     no_scroll()
     screenshot("02b-in-app-confirmation")
     tap("返回")
@@ -298,6 +300,13 @@ try:
     wait("已完成")
     no_scroll()
     screenshot("04-completed-after-background")
+    tap("导入图片")
+    tap("历史记录")
+    wait("GRBL-demo.nc")
+    screenshot("05a-design-history")
+    tap("GRBL-demo.nc")
+    wait("导入图片")
+    wait("GRBL-demo.nc")
     open_history()
     wait("GRBL-demo.nc")
     tap("执行记录")
@@ -475,7 +484,7 @@ try:
         assert find(label) is not None, label
     assert find("下一步") is None and find("上一步") is None
     screenshot("11-all-adjustments")
-    (OUT / "result.txt").write_text("PASS: fixed screens, bottom navigation, import allowlist, disguised-file rejection, valid PNG import, pause/resume, background completion, history, dirty input, compact 360x640 at 1.3 font scale, keyboard layout; zero app scrolling gestures, no app-owned platform dialogs/spinners, inline errors, app confirmations, uniform physical/pixel fit, OpenCV contours, explicit travel display, desktop dithering, all artwork/device settings in one page, measured full-width details and history pagination, native OpenCV photo/QR modes, enabled 160ms transitions and motion capture; system album route with no DocumentsUI for bitmaps, repeated chooser returns, album cancellation, unsupported GIF preservation, export cancel/success and stable action availability\n")
+    (OUT / "result.txt").write_text("PASS: Sketch 360x780 home anchors, floating navigation, album/history import dialog, actual preview confirmation, history card re-open, fixed screens, import allowlist, disguised-file rejection, valid PNG import, pause/resume, background completion, history, dirty input, compact 360x640 at 1.3 font scale, keyboard layout; zero app scrolling gestures, no app-owned platform dialogs/spinners, inline errors, app confirmations, uniform physical/pixel fit, OpenCV contours, explicit travel display, desktop dithering, all artwork/device settings in one page, measured full-width details and history pagination, native OpenCV photo/QR modes, enabled 160ms transitions and motion capture; system album route with no DocumentsUI for bitmaps, repeated chooser returns, album cancellation, unsupported GIF preservation, export cancel/success and stable action availability\n")
 finally:
     (OUT / "logcat.txt").write_bytes(adb("logcat", "-d", "-t", "2500"))
     screenshot("last-screen")
