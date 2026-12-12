@@ -2,13 +2,13 @@
 
 C# / .NET for Android 原生激光雕刻控制工具。支持 USB OTG 连接 GRBL 1.1，独立前台执行、G-code 工作流、位图与 SVG 转换。
 
-## 0.7.1 系统相册与按钮交互修复
+## 0.8.0 Sketch 界面重构
 
-[APK 镜像直链](https://gh-proxy.com/https://github.com/DGHH-Skywalker/GRBL_Tool_mobile/releases/download/v0.7.1-demo/GRBL-Tool-Mobile-0.7.1.apk) · [下载与校验说明](docs/DOWNLOADS.md) · [124 项测试与 Android 交互验收](https://github.com/DGHH-Skywalker/GRBL_Tool_mobile/actions/runs/43771416430)
+[APK 镜像直链](https://gh-proxy.com/https://github.com/DGHH-Skywalker/GRBL_Tool_mobile/releases/download/v0.8.0-demo/GRBL-Tool-Mobile-0.8.0.apk) · [下载校验](docs/DOWNLOADS.md) · [设计与实现](docs/SKETCH_UI.md)
 
-从上面的 APK 镜像直链下载并安装。Android 10 及以上、ARM64 或 x86_64，打开设备页点击“体验完整演示”。[完整体验与安装说明](docs/DEMO.md)。
+加工首页提供浮动导航、作品预览和四个主要操作。图片来源支持系统图库和历史，SVG 与 G-code 从“导入文件”进入。加工确认显示实际路径和坐标范围。设备连接、图像处理和软件设置统一使用 HarmonyOS Sans SC 和卡片样式。
 
-位图导入直接使用系统照片选择器，旧系统使用相册；SVG、G-code 和设备 JSON 保留文档接口。取消、错误与导出完成均有明确反馈。选项页保持稳定按钮，统一异步忙碌状态，支持取消生成，隔离旧选择器和旧任务读取回调。
+Android 10 及以上、ARM64 或 x86_64。安装后在“设备连接”中点击“体验完整演示”。[完整体验说明](docs/DEMO.md)。
 
 照片轮廓采用 OpenCV 的局部对比增强、去噪、Canny 和连通域过滤；二维码与图文通过 Clipper2 精确像素区域并集保留直角、孔洞和单像素模块。提供智能识别、照片细节、图文保真和局部阈值四种策略，继续复用 LaserGRBL/Cyotek 灰度、阈值和八套抖动。
 
