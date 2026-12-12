@@ -110,7 +110,7 @@ public sealed partial class MainActivity
         {
             await Task.Run(async () =>
             {
-                string content = job is not null ? library.Read(job.Id).Content : "GRBL Tool Mobile 0.8.0\n" + (snapshot?.ToString() ?? "Disconnected") + "\n" + string.Join('\n', log);
+                string content = job is not null ? library.Read(job.Id).Content : "GRBL Tool Mobile 0.8.1\n" + (snapshot?.ToString() ?? "Disconnected") + "\n" + string.Join('\n', log);
                 await File.WriteAllTextAsync(file, content, new UTF8Encoding(false));
             });
             if (IsDestroyed) { ClearPendingExport(); return; }
@@ -203,9 +203,9 @@ public sealed partial class MainActivity
                     sourceThumbnail = null;
                     return;
                 }
-                source = accepted.Bytes; sourceName = accepted.Name; selected = null; prepared = null; preview?.Dispose(); preview = null; imagePreparation = null; quarterTurns = 0; ClearNotice();
-                InvalidateDraft(); zoom = 1; panX = panY = 0; artwork.Text = $"{sourceName}\n已检查 · {source.Length / 1000.0:0.#} KB";
-                canvas.Invalidate(); jobCanvas?.Invalidate(); if (currentPage != ProcessPage) { ShowPage(ArtworkPage); artworkTabs(0); }
+                source = accepted.Bytes; sourceName = accepted.Name; selected = null; prepared = null; preview?.Dispose(); preview = null; imagePreparation = null; ClearNotice();
+                InvalidateDraft(); artwork.Text = $"{sourceName}\n已检查 · {source.Length / 1000.0:0.#} KB";
+                FitPreviews(); if (currentPage != ProcessPage) { ShowPage(ArtworkPage); artworkTabs(0); }
             }
             else
             {

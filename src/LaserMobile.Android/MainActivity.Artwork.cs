@@ -26,7 +26,7 @@ public sealed partial class MainActivity
                 if (ReferenceEquals(row, focus)) { focusRow = row; break; }
         foreach (var row in artworkFormRows) row.Visibility = keyboard && focusRow is not null && row != focusRow ? ViewStates.Gone : ViewStates.Visible;
     }
-    private void BuildArtworkForms(LinearLayout parameters, LinearLayout adjustments)
+    private void BuildArtworkForms(LinearLayout parameters)
     {
         var row = CompactRow(parameters);
         artWidth = CompactNumber(row, "加工宽 mm", "加工宽度 mm", "30", "artWidth");
@@ -54,17 +54,6 @@ public sealed partial class MainActivity
         automaticThreshold = Check(row, "自动阈值", preferences.GetBoolean("automaticThreshold", true)); automaticThreshold.LayoutParameters = new LinearLayout.LayoutParams(0, Dp(48), 1);
         var caption = Label(parameters, "上限等比例缩小 · 自动阈值用于轮廓", 10, 1); artworkFormRows.Add(caption);
 
-        row = CompactRow(adjustments);
-        cropLeft = CompactNumber(row, "裁剪左 · 0–1", "裁剪左", "0", "cropLeft");
-        cropTop = CompactNumber(row, "裁剪上 · 0–1", "裁剪上", "0", "cropTop");
-        row = CompactRow(adjustments);
-        cropRight = CompactNumber(row, "裁剪右 · 0–1", "裁剪右", "1", "cropRight");
-        cropBottom = CompactNumber(row, "裁剪下 · 0–1", "裁剪下", "1", "cropBottom");
-        var rotation = Label(adjustments, "顺时针旋转 0°", 13, 1); artworkFormRows.Add(rotation);
-        row = CompactRow(adjustments);
-        Button(row, "旋转 90°", () => { quarterTurns = (quarterTurns + 1) % 4; rotation.Text = $"顺时针旋转 {quarterTurns * 90}°"; InvalidateDraft(); return Task.CompletedTask; });
-        Button(row, "还原调整", () => { cropLeft.Text = cropTop.Text = "0"; cropRight.Text = cropBottom.Text = "1"; quarterTurns = 0; rotation.Text = "顺时针旋转 0°"; InvalidateDraft(); return Task.CompletedTask; });
-        var hint = Label(adjustments, "裁剪比例与旋转集中设置，返回预览后生成任务。", 12, 2); artworkFormRows.Add(hint);
     }
     private byte ThresholdValue()
     {

@@ -33,8 +33,7 @@ public sealed partial class MainActivity : Activity
     private ProgressBar jobProgress = null!;
     private Button importButton = null!, startButton = null!, frameButton = null!, pauseButton = null!, resumeButton = null!, cancelButton = null!;
     private TextView status = null!, details = null!, artwork = null!;
-    private EditText baud = null!, areaWidth = null!, areaHeight = null!, maxFeed = null!, maxPower = null!, artWidth = null!, spacing = null!, feed = null!, power = null!, gamma = null!, jogStep = null!, cropLeft = null!, cropTop = null!, cropRight = null!, cropBottom = null!;
-    private int quarterTurns;
+    private EditText baud = null!, areaWidth = null!, areaHeight = null!, maxFeed = null!, maxPower = null!, artWidth = null!, spacing = null!, feed = null!, power = null!, gamma = null!, jogStep = null!;
     private CheckBox invert = null!;
     private Button ports = null!, algorithmButton = null!;
     private int selectedPort = -1;
@@ -56,14 +55,13 @@ public sealed partial class MainActivity : Activity
         ExecutionState.Failed => "执行失败", _ => "等待任务"
     };
     private LinearLayout root = null!;
-    private SKCanvasView canvas = null!;
+    private PreviewSurface canvas = null!;
     private JobLibrary library = null!;
     private ExecutionStore executions = null!;
     private ProgramAnalysis? prepared;
     private StoredJob? selected;
     private CancellationTokenSource? conversion;
     private string jobName = "未命名";
-    private float zoom = 1, panX, panY, lastX, lastY, lastDistance;
     private byte[]? source;
     private string sourceName = "";
     private ISharedPreferences preferences = null!;
@@ -110,10 +108,10 @@ public sealed partial class MainActivity : Activity
         areaWidth.Text = limits.Width.ToString(CultureInfo.InvariantCulture); areaHeight.Text = limits.Height.ToString(CultureInfo.InvariantCulture);
         maxFeed.Text = limits.MaxFeed.ToString(CultureInfo.InvariantCulture); maxPower.Text = limits.MaxPower.ToString(CultureInfo.InvariantCulture);
         sourceThumbnail?.Dispose(); sourceThumbnail = null;
-        source = Encoding.ASCII.GetBytes(job.Content); sourceName = Path.ChangeExtension(job.Name, ".nc"); quarterTurns = 0;
+        source = Encoding.ASCII.GetBytes(job.Content); sourceName = Path.ChangeExtension(job.Name, ".nc");
         if (IsDestroyed) return;
         selected = job; prepared = result; jobName = job.Name; imagePreparation = null; draft.Commit(draft.Revision);
-        preview?.Dispose(); preview = new ToolpathPreview(result); artwork.Text = Description(); canvas.Invalidate(); jobCanvas?.Invalidate();
+        preview?.Dispose(); preview = new ToolpathPreview(result); artwork.Text = Description(); FitPreviews();
     }
     private async Task StartDemo()
     {
@@ -157,21 +155,20 @@ public sealed partial class MainActivity : Activity
         bool vector = generationMode == GenerationMode.SvgOutline;
         var options = image ? ProcessingOptions() : null;
         var contour = image && generationMode == GenerationMode.ExperimentalContours ? new ContourSettings(Value(contourSensitivity), Value(contourMinimum), AdaptiveThreshold: automaticThreshold.Checked, Profile: contourProfile) : null;
-        var edits = image ? new ImageEdits(Value(cropLeft), Value(cropTop), Value(cropRight), Value(cropBottom), quarterTurns) : new ImageEdits();
         converting = true; conversion?.Dispose(); conversion = new CancellationTokenSource();
         try
         {
             artwork.Text = "正在准备任务…";
-            var converted = await Task.Run(() => image ? ArtworkImporter.ConvertDetailed(data, name, settings, limits, vector, conversion.Token, edits, options, contour) : null, conversion.Token);
+            var converted = await Task.Run(() => image ? ArtworkImporter.ConvertDetailed(data, name, settings, limits, vector, conversion.Token, options: options, contours: contour) : null, conversion.Token);
             var result = converted?.Analysis ?? await Task.Run(() => GcodeProgram.Prepare(Encoding.ASCII.GetString(data), limits), conversion.Token);
             conversion.Token.ThrowIfCancellationRequested();
             if (revision != draft.Revision) throw new InvalidOperationException("输入已更新，请重新生成任务");
-            string parameters = image ? $"宽 {settings.WidthMillimeters:0.##} mm · 行距 {settings.LineSpacing:0.###} mm · F{settings.Feed:0.##} · S{settings.Power:0.##} · Gamma {settings.Gamma:0.##} · {AlgorithmNames[(int)generationMode]} · 反色 {settings.Invert} · 阈值 {settings.Threshold} · 旋转 {quarterTurns * 90}° · 裁剪 左{edits.Left:0.###}/上{edits.Top:0.###}/右{edits.Right:0.###}/下{edits.Bottom:0.###}" : "G-code 指令参数以保存文件为准";
+            string parameters = image ? $"宽 {settings.WidthMillimeters:0.##} mm · 行距 {settings.LineSpacing:0.###} mm · F{settings.Feed:0.##} · S{settings.Power:0.##} · Gamma {settings.Gamma:0.##} · {AlgorithmNames[(int)generationMode]} · 反色 {settings.Invert} · 阈值 {settings.Threshold}" : "G-code 指令参数以保存文件为准";
             if (converted is not null) parameters += FormattableString.Invariant($" · 实际 {converted.Image.WidthMillimeters:0.###}×{converted.Image.HeightMillimeters:0.###} mm · {converted.Image.WidthPixels}×{converted.Image.HeightPixels} px · 上限 {options!.MaxWidthMillimeters:0.##}×{options.MaxHeightMillimeters:0.##} mm / {options.MaxWidthPixels}×{options.MaxHeightPixels} px");
             var job = await Task.Run(() => library.Commit(name, result.Plan, limits, parameters));
             if (conversion.IsCancellationRequested || IsDestroyed) { library.Delete(job.Id); return; }
             if (!draft.Commit(revision)) { library.Delete(job.Id); throw new InvalidOperationException("输入已更新，请重新生成任务"); }
-            prepared = result; selected = job; jobName = name; imagePreparation = converted?.Image; ClearNotice(); preview?.Dispose(); preview = new ToolpathPreview(result); artwork.Text = Description(); canvas.Invalidate(); jobCanvas?.Invalidate();
+            prepared = result; selected = job; jobName = name; imagePreparation = converted?.Image; ClearNotice(); preview?.Dispose(); preview = new ToolpathPreview(result); artwork.Text = Description(); FitPreviews();
         }
         catch (System.OperationCanceledException) { if (!IsDestroyed) artwork.Text = "已取消生成，可调整参数后重试"; }
         catch { if (!IsDestroyed) artwork.Text = "生成失败，请调整参数后重试"; throw; }
@@ -199,17 +196,28 @@ public sealed partial class MainActivity : Activity
         if (revision != draft.Revision || !draft.IsCurrent) throw new InvalidOperationException("输入已变化，请重新生成并确认任务");
         await session.Start(job, limits, Guid.NewGuid(), epoch, true, origin);
     }
-    private void DrawPreview(SKPaintSurfaceEventArgs e)
+    private bool HasPreview => prepared is not null || sourceThumbnail is not null;
+
+    private void FitPreviews()
+    {
+        canvas.Fit();
+        jobCanvas.Fit();
+    }
+
+    private void DrawPreview(PreviewSurface view, SKPaintSurfaceEventArgs e)
     {
         var c = e.Surface.Canvas;
         c.Clear(SKColors.Transparent);
+        if (view.Width <= 0 || view.Height <= 0) return;
+        float panX = view.OffsetX * e.Info.Width / view.Width;
+        float panY = view.OffsetY * e.Info.Height / view.Height;
         if (prepared is null && sourceThumbnail is { } thumbnail)
         {
             float fit = Math.Min((e.Info.Width - 20f) / thumbnail.Width, (e.Info.Height - 20f) / thumbnail.Height);
             if (fit > 0)
             {
-                float width = thumbnail.Width * fit, height = thumbnail.Height * fit;
-                float left = (e.Info.Width - width) / 2, top = (e.Info.Height - height) / 2;
+                float width = thumbnail.Width * fit * view.Zoom, height = thumbnail.Height * fit * view.Zoom;
+                float left = (e.Info.Width - width) / 2 + panX, top = (e.Info.Height - height) / 2 + panY;
                 using var img = SKImage.FromBitmap(thumbnail);
                 c.DrawImage(img, new SKRect(left, top, left + width, top + height), new SKSamplingOptions(SKFilterMode.Linear));
             }
@@ -217,7 +225,7 @@ public sealed partial class MainActivity : Activity
         if (prepared is null || e.Info.Width < 42 || e.Info.Height < 42) return;
         float w = (float)Math.Max(.001, prepared.MaxX - prepared.MinX);
         float h = (float)Math.Max(.001, prepared.MaxY - prepared.MinY);
-        float scale = Math.Min((e.Info.Width - 40) / w, (e.Info.Height - 40) / h) * zoom;
+        float scale = Math.Min((e.Info.Width - 40) / w, (e.Info.Height - 40) / h) * view.Zoom;
         float x = (e.Info.Width - w * scale) / 2 + panX;
         float y = (e.Info.Height + h * scale) / 2 + panY;
         float minX = (float)prepared.MinX, minY = (float)prepared.MinY;

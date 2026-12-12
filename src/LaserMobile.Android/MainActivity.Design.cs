@@ -29,6 +29,7 @@ public sealed partial class MainActivity
 
     private Typeface LoadFont(string weight) => Typeface.CreateFromAsset(Assets!, $"fonts/HarmonyOS_Sans_SC_{weight}.ttf")!;
     private Button processConnection = null!, homeImport = null!;
+    private LinearLayout processMetadata = null!;
     private TextView processName = null!, processDetail = null!, processHint = null!;
     private LinearLayout processControls = null!, processOperations = null!;
     private SKBitmap? sourceThumbnail;
@@ -152,8 +153,14 @@ public sealed partial class MainActivity
                 content.LayoutParameters = new FrameLayout.LayoutParams(-1, height, GravityFlags.Center);
             }
         };
-        var metadata = Row(content);
-        metadata.Background = Card();
+        var metadata = processMetadata = Row(content);
+        metadata.Focusable = true;
+        metadata.Click += (_, _) =>
+        {
+            ShowPage(ArtworkPage);
+            artworkTabs(0);
+        };
+        metadata.Background = new RippleDrawable(ColorStateList.ValueOf(Color.ParseColor("#170A59F7")), Card(), null);
         metadata.Elevation = Dp(3);
         metadata.LayoutParameters = new LinearLayout.LayoutParams(-1, Dp(48));
         metadata.SetPadding(Dp(12), 0, Dp(8), 0);
@@ -166,15 +173,22 @@ public sealed partial class MainActivity
         processDetail = Label(captions, "从图库或历史记录导入", 12, 1);
         processDetail.SetPadding(0, Dp(2), 0, 0);
         processDetail.SetTextColor(SecondaryText);
+        AddIcon(metadata, Resource.Drawable.ic_next, 16, SecondaryText);
         Gap(content, 19);
         var previewCard = new FrameLayout(this) { Background = Card(), ClipToOutline = true, Elevation = Dp(3) };
         content.AddView(previewCard, new LinearLayout.LayoutParams(-1, 0, 1));
-        jobCanvas = new SKCanvasView(this) { ContentDescription = "任务路径" };
+        jobCanvas = new PreviewSurface(this, () => HasPreview) { ContentDescription = "任务路径" };
         previewCard.AddView(jobCanvas, new FrameLayout.LayoutParams(-1, -1));
-        jobCanvas.PaintSurface += (_, e) => DrawPreview(e);
+        jobCanvas.PaintSurface += (_, e) => DrawPreview(jobCanvas, e);
         processHint = new TextView(this) { Text = "作品预览", TextSize = 16, Gravity = GravityFlags.Center, Typeface = UiFont };
         processHint.SetTextColor(SecondaryText);
         previewCard.AddView(processHint, new FrameLayout.LayoutParams(-1, -1));
+        var previewActions = Column();
+        previewCard.AddView(previewActions, new FrameLayout.LayoutParams(-2, -2, GravityFlags.Bottom | GravityFlags.Right));
+        var fit = Button(previewActions, "适合屏幕", () => { jobCanvas.Fit(); return Task.CompletedTask; });
+        fit.ContentDescription = "首页预览适合屏幕";
+        previewActions.Visibility = ViewStates.Gone;
+        jobCanvas.ViewportChanged += () => previewActions.Visibility = jobCanvas.IsFitted ? ViewStates.Gone : ViewStates.Visible;
         Gap(content, 20);
         var first = Row(content);
         homeImport = Button(first, "导入图片", ChooseImport);
@@ -217,8 +231,6 @@ public sealed partial class MainActivity
             var execution = session.Snapshot.Execution?.ExecutionId ?? Guid.Empty;
             if (await Ask("取消加工", "发送保持并复位控制器，结束当前执行？")) await session.Cancel(execution);
         });
-        // Retain the setup actions in 参数设置 instead of adding a third row to the home design.
-        frameButton = Button(artworkSetupActions, "范围预跑", () => StartSelected(true));
         jobSummary = processDetail;
     }
 
@@ -253,6 +265,8 @@ public sealed partial class MainActivity
     private void RefreshProcess(SessionSnapshot? snapshot, ExecutionSnapshot? execution, bool active)
     {
         SetLabel(processName, string.IsNullOrEmpty(sourceName) ? "尚未导入作品" : sourceName);
+        string shortcut = $"{processName.Text}，打开图像处理";
+        if (processMetadata.ContentDescription != shortcut) processMetadata.ContentDescription = shortcut;
         string detail = source is null ? "从图库或历史记录导入" : converting ? "正在生成任务…"
             : !draft.IsCurrent && prepared is not null ? "输入已变化，请重新生成任务"
             : imagePreparation is { WidthPixels: > 0 } image ? $"{image.WidthPixels} × {image.HeightPixels} px · {image.WidthMillimeters:0.##} × {image.HeightMillimeters:0.##} mm"
@@ -297,9 +311,9 @@ public sealed partial class MainActivity
         var page = pages[SettingsPage];
         AddPageTitle(page, "软件设置");
         Setting(page, "历史记录", "打开已保存的作品与执行详情", () => ShowPage(HistoryPage));
-        Setting(page, "图像与加工参数", "算法、尺寸和图像调整", () => { ShowPage(ArtworkPage); artworkTabs(1); });
+        Setting(page, "图像与加工参数", "算法、尺寸和生成参数", () => { ShowPage(ArtworkPage); artworkTabs(1); });
         Setting(page, "设备诊断", "USB、串口与控制器维护", () => { ShowPage(DevicePage); deviceTabs(3); });
-        Setting(page, "关于", "界面使用 HarmonyOS Sans SC", () => ShowPagedText("GRBL Tool Mobile 0.8.0",
+        Setting(page, "关于", "界面使用 HarmonyOS Sans SC", () => ShowPagedText("GRBL Tool Mobile 0.8.1",
             "界面使用 HarmonyOS Sans SC\n© 2021 Huawei Device Co., Ltd.\nGPL-3.0-or-later\nOpenCV / OpenCvSharp / Sdcb：Apache-2.0\nUSBSerialForAndroid / SkiaSharp / Svg.Skia：MIT\nClipper2：Boost-1.0\nCyotek：MIT"));
     }
 

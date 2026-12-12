@@ -4,8 +4,8 @@
     <OutputType>Exe</OutputType>
     <RootNamespace>LaserMobile.AndroidApp</RootNamespace>
     <ApplicationId>io.github.dghhskywalker.grbltoolmobile</ApplicationId>
-    <ApplicationVersion>9</ApplicationVersion>
-    <ApplicationDisplayVersion>0.8.0</ApplicationDisplayVersion>
+    <ApplicationVersion>10</ApplicationVersion>
+    <ApplicationDisplayVersion>0.8.1</ApplicationDisplayVersion>
     <SupportedOSPlatformVersion>29</SupportedOSPlatformVersion>
     <AndroidPackageFormats>apk</AndroidPackageFormats>
     <RunAOTCompilation>false</RunAOTCompilation>

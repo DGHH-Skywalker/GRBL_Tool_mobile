@@ -76,6 +76,52 @@ def tap(label, exact=True):
     time.sleep(.4)
 
 
+def preview_bounds():
+    node = wait("任务路径", exact=True)
+    return tuple(map(int, re.findall(r"\d+", node.get("bounds"))))
+
+
+def visible_path_width(bounds):
+    # The demo burns blue horizontal lines. Sample the canvas middle, clear of the fit button.
+    screen = adb("exec-out", "screencap")
+    width, height, pixel_format = struct.unpack_from("<III", screen)
+    assert pixel_format in (1, 2), f"Unexpected screencap pixel format {pixel_format}"
+    rows = memoryview(screen)[len(screen) - width * height * 4:]
+    left, top, right, bottom = bounds
+    colored = []
+    for y in range((top * 2 + bottom) // 3, (top + bottom * 2) // 3, 3):
+        for x in range(left + 6, right - 6, 2):
+            i = (y * width + x) * 4
+            r, g, b = rows[i:i+3]
+            if b - r > 75 and g - r > 40:
+                colored.append(x)
+    assert colored, "Home preview path not rendered"
+    return max(colored) - min(colored), min(colored)
+
+
+def check_home_preview():
+    bounds = preview_bounds()
+    left, top, right, bottom = bounds
+    x, y = (left + right) // 2, (top + bottom) // 2
+    width_before, left_before = visible_path_width(bounds)
+    adb("shell", "input", "swipe", str(x), str(y), str(x + 45), str(y), "300")
+    wait("首页预览适合屏幕", exact=True)
+    assert visible_path_width(bounds)[1] > left_before + 25, "Home drag did not move the path"
+    tap("首页预览适合屏幕")
+    path = OUT / "home-pinch.monkey"
+    path.write_text(
+        "type= user\ncount= 1\nspeed= 1.0\nstart data >>\n"
+        f"PinchZoom({x-55},{y},{x-80},{y},{x+55},{y},{x+80},{y},12)\n"
+    )
+    adb("push", str(path), "/sdcard/grbl-home-pinch.monkey")
+    adb("shell", "monkey", "-p", APP, "-f", "/sdcard/grbl-home-pinch.monkey", "1")
+    wait("首页预览适合屏幕", exact=True)
+    assert visible_path_width(bounds)[0] > width_before * 1.15, "Home pinch did not zoom the path"
+    screenshot("02a-home-preview-pinch")
+    tap("首页预览适合屏幕")
+    assert abs(visible_path_width(bounds)[0] - width_before) <= 4, "Fit did not restore the home viewport"
+
+
 def no_scroll():
     nodes = [node for node in tree().iter("node") if node.get("package") == APP]
     assert nodes, "App hierarchy missing"
@@ -276,6 +322,12 @@ try:
     wait("GRBL-demo.nc")
     no_scroll()
     screenshot("02-artwork-preview")
+    check_home_preview()
+    tap("GRBL-demo.nc，打开图像处理")
+    wait("加工路径预览", exact=True)
+    wait("GRBL-demo.nc")
+    assert find("图像调整") is None
+    screenshot("02a-home-file-shortcut")
     tap("导航 · 加工")
     tap("开始加工")
     wait("操作确认")
@@ -331,9 +383,9 @@ try:
     a, b, c, d = map(int, re.findall(r"\d+", save.get("bounds")))
     adb("shell", "input", "tap", str((a + c) // 2), str((b + d) // 2))
     wait("已导出 · grbl-diagnostics.txt")
-    assert b"GRBL Tool Mobile 0.8.0" in adb("shell", "cat", "/sdcard/Download/grbl-diagnostics.txt")
+    assert b"GRBL Tool Mobile 0.8.1" in adb("shell", "cat", "/sdcard/Download/grbl-diagnostics.txt")
     screenshot("05c-export-complete")
-    tap("收起提示"); tap("导航 · 软件设置"); tap("关于"); wait("GRBL Tool Mobile 0.8.0"); tap("返回")
+    tap("收起提示"); tap("导航 · 软件设置"); tap("关于"); wait("GRBL Tool Mobile 0.8.1"); tap("返回")
     tap("导航 · 图像处理")
     choose_document("矢量 · SVG", "fake.svg")
     wait("文档内容无效")
@@ -478,13 +530,11 @@ try:
     screenshot("10-compact-keyboard")
     adb("shell", "input", "keyevent", "4")
     no_scroll()
-    tap("图像调整")
-    no_scroll()
-    for label in ("裁剪左", "裁剪上", "裁剪右", "裁剪下", "旋转 90°", "还原调整"):
-        assert find(label) is not None, label
-    assert find("下一步") is None and find("上一步") is None
-    screenshot("11-all-adjustments")
-    (OUT / "result.txt").write_text("PASS: Sketch 360x780 home anchors, floating navigation, album/history import dialog, actual preview confirmation, history card re-open, fixed screens, import allowlist, disguised-file rejection, valid PNG import, pause/resume, background completion, history, dirty input, compact 360x640 at 1.3 font scale, keyboard layout; zero app scrolling gestures, no app-owned platform dialogs/spinners, inline errors, app confirmations, uniform physical/pixel fit, OpenCV contours, explicit travel display, desktop dithering, all artwork/device settings in one page, measured full-width details and history pagination, native OpenCV photo/QR modes, enabled 160ms transitions and motion capture; system album route with no DocumentsUI for bitmaps, repeated chooser returns, album cancellation, unsupported GIF preservation, export cancel/success and stable action availability\n")
+    assert find("图像调整") is None
+    tap("预览")
+    assert find("范围预跑") is not None
+    screenshot("11-preview-without-image-editing")
+    (OUT / "result.txt").write_text("PASS: home pan, two-finger pinch and fit, file strip opens current artwork, removed image-edit tab, Sketch 360x780 home anchors, floating navigation, album/history import dialog, actual preview confirmation, history card re-open, fixed screens, import allowlist, disguised-file rejection, valid PNG import, pause/resume, background completion, history, dirty input, compact 360x640 at 1.3 font scale, keyboard layout; zero app scrolling gestures, no app-owned platform dialogs/spinners, inline errors, app confirmations, uniform physical/pixel fit, OpenCV contours, explicit travel display, desktop dithering, all artwork/device settings in one page, measured full-width details and history pagination, native OpenCV photo/QR modes, enabled 160ms transitions and motion capture; system album route with no DocumentsUI for bitmaps, repeated chooser returns, album cancellation, unsupported GIF preservation, export cancel/success and stable action availability\n")
 finally:
     (OUT / "logcat.txt").write_bytes(adb("logcat", "-d", "-t", "2500"))
     screenshot("last-screen")

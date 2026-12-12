@@ -5,7 +5,6 @@ using Android.Text;
 using Android.Views;
 using Android.Views.InputMethods;
 using Android.Widget;
-using SkiaSharp.Views.Android;
 using LaserMobile.Domain;
 using LaserMobile.Persistence;
 using LaserMobile.Imaging.Skia;
@@ -18,7 +17,7 @@ public sealed partial class MainActivity
     private Button generateButton = null!;
     private LinearLayout bottomNavigation = null!, libraryCards = null!, historyCards = null!;
     private TextView libraryPage = null!, historyPage = null!;
-    private SKCanvasView? jobCanvas;
+    private PreviewSurface jobCanvas = null!;
     private int libraryIndex, historyIndex;
     private IReadOnlyList<StoredJob> cachedJobs = [];
     private IReadOnlyList<HistoryEntry> cachedExecutions = [];
@@ -30,7 +29,6 @@ public sealed partial class MainActivity
     private Action<int> deviceTabs = _ => { };
     private Action<bool> historyMode = _ => { };
     private readonly List<LinearLayout> secondaryBars = [];
-    private LinearLayout artworkSetupActions = null!;
     private bool importing;
     private ImportKind? pendingImport;
     private LinearLayout libraryPager = null!, historyPager = null!;
@@ -49,7 +47,6 @@ public sealed partial class MainActivity
         nextPickerRequest = savedInstanceState?.GetInt("nextPickerRequest", 200) ?? 200;
         if (savedInstanceState?.GetString("pendingExport") is { } file && file == Path.GetFileName(file) && file.StartsWith("export-", StringComparison.Ordinal) && file.EndsWith(".txt", StringComparison.Ordinal))
         { pendingExportFile = Path.Combine(CacheDir!.AbsolutePath, file); pendingExportName = savedInstanceState.GetString("pendingExportName"); pendingExportRequest = savedInstanceState.GetInt("pendingExportRequest"); }
-        quarterTurns = Math.Clamp(savedInstanceState?.GetInt("quarterTurns", 0) ?? 0, 0, 3);
         var windowContent = new FrameLayout(this);
         root = new LinearLayout(this) { Orientation = Orientation.Vertical, FocusableInTouchMode = true };
         root.SetBackgroundColor(Android.Graphics.Color.ParseColor(PageColor));
@@ -237,7 +234,7 @@ public sealed partial class MainActivity
         row = Row(p); Button(row, "模拟报警", () => { Demo().InjectAlarm(); return Task.CompletedTask; }); Button(row, "模拟复位", () => { Demo().InjectReset(); return Task.CompletedTask; });
         row = Row(p); Button(row, "模拟断线", () => { Demo().InjectDisconnect(); return Task.CompletedTask; }); Button(row, "协议日志", () => { ShowPagedText("协议日志", string.Join('\n', Session().Log)); return Task.CompletedTask; });
         row = Row(p); Button(row, "导出日志", () => ExportDocument(22, "grbl-diagnostics.txt"));
-        Button(row, "关于", () => { ShowPagedText("GRBL Tool Mobile 0.8.0", "界面使用 HarmonyOS Sans SC\nGPL-3.0-or-later\nOpenCV / OpenCvSharp / Sdcb：Apache-2.0\nUSBSerialForAndroid / SkiaSharp / Svg.Skia：MIT\nClipper2：Boost-1.0\nCyotek 抖动：MIT\n源码 github.com/DGHH-Skywalker/GRBL_Tool_mobile"); return Task.CompletedTask; });
+        Button(row, "关于", () => { ShowPagedText("GRBL Tool Mobile 0.8.1", "界面使用 HarmonyOS Sans SC\nGPL-3.0-or-later\nOpenCV / OpenCvSharp / Sdcb：Apache-2.0\nUSBSerialForAndroid / SkiaSharp / Svg.Skia：MIT\nClipper2：Boost-1.0\nCyotek 抖动：MIT\n源码 github.com/DGHH-Skywalker/GRBL_Tool_mobile"); return Task.CompletedTask; });
     }
     private async Task ArmDevice() { if (await Ask("设备就绪", "确认设备配置、工作原点与工作区域？")) await Session().Arm(true); }
     private async Task DisconnectDevice()
@@ -247,39 +244,19 @@ public sealed partial class MainActivity
     private void BuildArtwork()
     {
         AddPageTitle(pages[ArtworkPage], "图像处理");
-        var parts = Tabs(pages[ArtworkPage], ["预览", "加工参数", "图像调整"], out artworkTabs); var p = parts[0];
+        var parts = Tabs(pages[ArtworkPage], ["预览", "加工参数"], out artworkTabs); var p = parts[0];
         artwork = Label(p, "导入作品，或在设备页体验完整演示", 13, 3);
         var frame = new FrameLayout(this); p.AddView(frame, new LinearLayout.LayoutParams(-1, 0, 1));
         frame.Background = Card(); frame.ClipToOutline = true;
-        canvas = new SKCanvasView(this) { ContentDescription = "加工路径预览" }; frame.AddView(canvas, new FrameLayout.LayoutParams(-1, -1));
+        canvas = new PreviewSurface(this, () => HasPreview) { ContentDescription = "加工路径预览" }; frame.AddView(canvas, new FrameLayout.LayoutParams(-1, -1));
         previewHint = new TextView(this) { Text = "路径预览\n导入后生成任务", TextSize = 16, Gravity = GravityFlags.Center }; previewHint.SetTextColor(SecondaryText); frame.AddView(previewHint, new FrameLayout.LayoutParams(-1, -1));
-        canvas.PaintSurface += (_, e) => DrawPreview(e); WirePreviewTouch();
-        var row = Row(p); importButton = Button(row, "导入作品", ChooseImport); Button(row, "适合屏幕", () => { zoom = 1; panX = panY = 0; canvas.Invalidate(); return Task.CompletedTask; });
+        canvas.PaintSurface += (_, e) => DrawPreview(canvas, e);
+        var row = Row(p); importButton = Button(row, "导入作品", ChooseImport); Button(row, "适合屏幕", () => { canvas.Fit(); return Task.CompletedTask; });
         showTravel = Check(row, "显示空移", preferences.GetBoolean("showTravel", false)); showTravel.TextSize = 11; showTravel.LayoutParameters = new LinearLayout.LayoutParams(0, Dp(48), 1);
-        showTravel.CheckedChange += (_, _) => { canvas.Invalidate(); jobCanvas?.Invalidate(); };
-        row = Row(p); generateButton = Button(row, "生成任务", async () => { if (converting) conversion?.Cancel(); else await Prepare(); }, lockWhileRunning: false); Button(row, "去加工", () => { ShowPage(2); return Task.CompletedTask; });
-        BuildArtworkForms(parts[1], parts[2]);
-        artworkSetupActions = Row(parts[2]);
-    }
-    private void WirePreviewTouch()
-    {
-        canvas.Touch += (_, e) =>
-        {
-            var ev = e.Event!;
-            if (ev.ActionMasked is MotionEventActions.Down or MotionEventActions.PointerUp) { lastX = ev.GetX(); lastY = ev.GetY(); lastDistance = 0; }
-            if (ev.ActionMasked == MotionEventActions.Move)
-            {
-                if (ev.PointerCount == 2)
-                {
-                    float distance = MathF.Sqrt(MathF.Pow(ev.GetX(0) - ev.GetX(1), 2) + MathF.Pow(ev.GetY(0) - ev.GetY(1), 2));
-                    if (lastDistance > 0) zoom = Math.Clamp(zoom * distance / lastDistance, .2f, 20); lastDistance = distance;
-                }
-                else { panX += ev.GetX() - lastX; panY += ev.GetY() - lastY; lastX = ev.GetX(); lastY = ev.GetY(); }
-                canvas.Invalidate();
-            }
-            if (ev.ActionMasked == MotionEventActions.Up) lastDistance = 0;
-            e.Handled = true;
-        };
+        showTravel.CheckedChange += (_, _) => { canvas.Invalidate(); jobCanvas.Invalidate(); };
+        row = Row(p); generateButton = Button(row, "生成任务", async () => { if (converting) conversion?.Cancel(); else await Prepare(); }, lockWhileRunning: false); Button(row, "去加工", () => { ShowPage(ProcessPage); return Task.CompletedTask; });
+        frameButton = Button(row, "范围预跑", () => StartSelected(true));
+        BuildArtworkForms(parts[1]);
     }
     private void BuildHistory()
     {
@@ -325,7 +302,7 @@ public sealed partial class MainActivity
         {
             if (selected is null) throw new InvalidOperationException("请先选择任务");
             if (SessionMonitor.Active(CurrentSession()?.Snapshot.Execution?.State)) throw new InvalidOperationException("请先结束当前任务");
-            if (await Ask("删除任务", selected.Name)) { library.Delete(selected.Id); selected = null; prepared = null; preview?.Dispose(); preview = null; InvalidateDraft(); artwork.Text = "尚未选择任务"; canvas.Invalidate(); jobCanvas?.Invalidate(); RefreshHistory(); }
+            if (await Ask("删除任务", selected.Name)) { library.Delete(selected.Id); selected = null; prepared = null; preview?.Dispose(); preview = null; InvalidateDraft(); artwork.Text = "尚未选择任务"; canvas.Invalidate(); jobCanvas.Invalidate(); RefreshHistory(); }
         });
         historyCards = new LinearLayout(this) { Orientation = Orientation.Vertical }; parts[1].AddView(historyCards, new LinearLayout.LayoutParams(-1, 0, 1));
         row = Row(parts[1]); historyPager = row; historyPrevious = Button(row, "上一页", () => { historyIndex = Math.Max(0, historyIndex - 1); RenderHistory(); return Task.CompletedTask; }); historyPage = Label(row, "1/1", 12, 1); historyNext = Button(row, "下一页", () => { historyIndex++; RenderHistory(); return Task.CompletedTask; });
@@ -425,6 +402,6 @@ public sealed partial class MainActivity
         if (pendingImport is { } kind) { outState.PutInt("pendingImport", (int)kind); outState.PutInt("pendingImportRequest", pendingImportRequest); }
         outState.PutInt("nextPickerRequest", nextPickerRequest);
         if (pendingExportFile is { } file) { outState.PutString("pendingExport", Path.GetFileName(file)); outState.PutString("pendingExportName", pendingExportName); outState.PutInt("pendingExportRequest", pendingExportRequest); }
-        outState.PutInt("currentPage", currentPage); outState.PutInt("quarterTurns", quarterTurns); base.OnSaveInstanceState(outState);
+        outState.PutInt("currentPage", currentPage); base.OnSaveInstanceState(outState);
     }
 }
