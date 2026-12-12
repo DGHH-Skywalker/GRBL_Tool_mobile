@@ -173,27 +173,37 @@ def fixture_files():
 
 
 def stage_album(name):
-    # One test photo at a time: Android Photo Picker exposes dates instead of filenames.
-    adb("shell", shlex.join(["content", "delete", "--uri", "content://media/external/images/media", "--where", "relative_path='Pictures/GRBLTest/'"]))
-    adb("shell", "mkdir", "-p", "/sdcard/Pictures/GRBLTest")
-    adb("push", str(OUT / "fixtures" / name), "/sdcard/Pictures/GRBLTest/" + name)
-    adb("shell", "am", "broadcast", "-a", "android.intent.action.MEDIA_SCANNER_SCAN_FILE", "-d", "file:///sdcard/Pictures/GRBLTest/" + name)
+    # The picker labels thumbnails by date. Use one named album per fixture to select it reliably.
+    album = "GRBL-" + pathlib.Path(name).stem
+    folder = "/sdcard/Pictures/" + album
+    query = shlex.join(["content", "query", "--uri", "content://media/external/images/media", "--projection", "_display_name", "--where", f"relative_path='Pictures/{album}/'"])
+    if name in adb("shell", query).decode():
+        return album
+    adb("shell", "mkdir", "-p", folder)
+    adb("push", str(OUT / "fixtures" / name), f"{folder}/{name}")
+    adb("shell", "am", "broadcast", "-a", "android.intent.action.MEDIA_SCANNER_SCAN_FILE", "-d", f"file://{folder}/{name}")
     for _ in range(40):
-        result = adb("shell", shlex.join(["content", "query", "--uri", "content://media/external/images/media", "--projection", "_display_name", "--where", "relative_path='Pictures/GRBLTest/'"])).decode()
-        if name in result: return
+        result = adb("shell", query).decode()
+        if name in result:
+            return album
         time.sleep(.25)
     raise AssertionError("Album fixture was not indexed: " + name + " " + result)
 
 
-def open_album():
+def open_album(album=None):
     tap("导入作品")
     tap("图库")
+    if album is not None:
+        tap("Albums")
+        tap(album)
     end = time.monotonic() + 40
     while time.monotonic() < end:
         nodes = list(tree().iter("node"))
         assert not any("documentsui" in n.get("package", "") for n in nodes), "Bitmap opened DocumentsUI instead of the system photo picker"
-        tiles = [n for n in nodes if n.get("resource-id", "").endswith("/icon_thumbnail") or "photo taken" in n.get("content-desc", "").lower()]
+        tiles = [n for n in nodes if "photo taken" in n.get("content-desc", "").lower()]
         if tiles:
+            if album is not None:
+                assert len(tiles) == 1, f"Expected one fixture in {album}, got {len(tiles)}"
             screenshot("album-picker")
             return tiles[0]
         time.sleep(.3)
@@ -201,8 +211,7 @@ def open_album():
 
 
 def choose_bitmap(name):
-    stage_album(name)
-    node = open_album()
+    node = open_album(stage_album(name))
     x1, y1, x2, y2 = map(int, re.findall(r"\d+", node.get("bounds")))
     adb("shell", "input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2))
     time.sleep(.7)
