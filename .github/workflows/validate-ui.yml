@@ -38,7 +38,7 @@ jobs:
           gh api "repos/${{ github.repository }}/actions/runs/$APP_RUN/jobs" > app-jobs.json
           jq -e '[.jobs[] | select(.name == "core" or .name == "android" or (.name | startswith("opencv-native")))] | length == 4 and all(.[]; .conclusion == "success")' app-jobs.json
           gh api "repos/${{ github.repository }}/compare/$APP_SHA...$GITHUB_SHA" > app-diff.json
-          jq -e 'all(.files[]; .filename == "tools/android-smoke/smoke.py" or .filename == ".github/workflows/validate-ui.yml" or .filename == "README.md" or (.filename | startswith("docs/")))' app-diff.json
+          jq -e 'all(.files[]; .filename == "tools/android-smoke/smoke.py" or .filename == ".github/workflows/validate-ui.yml" or .filename == ".github/workflows/distribute-demo.yml" or .filename == "README.md" or (.filename | startswith("docs/")))' app-diff.json
       - uses: actions/download-artifact@v4
         with:
           name: android-apk

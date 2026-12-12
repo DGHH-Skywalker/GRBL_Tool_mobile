@@ -219,7 +219,7 @@ def open_album(photo_time=None):
         tiles = [n for n in nodes if "photo taken" in n.get("content-desc", "").lower()]
         matches = tiles if photo_time is None else [n for n in tiles if photo_time.search(n.get("content-desc", ""))]
         if matches:
-            assert photo_time is None or len(matches) == 1, "Fixture time matched multiple thumbnails"
+            assert len(matches) == 1, "Fixture matched multiple thumbnails"
             screenshot("album-picker")
             return matches[0]
         time.sleep(.3)
@@ -227,8 +227,9 @@ def open_album(photo_time=None):
     raise AssertionError(f"System photo picker thumbnail not found for {photo_time}: {descriptions}")
 
 
-def choose_bitmap(name):
-    node = open_album(stage_album(name))
+def choose_bitmap(name, only_photo=False):
+    photo_time = stage_album(name)
+    node = open_album(None if only_photo else photo_time)
     x1, y1, x2, y2 = map(int, re.findall(r"\d+", node.get("bounds")))
     adb("shell", "input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2))
     time.sleep(.7)
@@ -371,7 +372,9 @@ try:
         assert find("导入作品").get("enabled") == "true"
     tap("导入作品"); wait("选择图片源"); adb("shell", "input", "keyevent", "4")
     wait("导入作品", exact=True)
-    stage_album("valid.png"); open_album(); cancel_system_picker()
+    # Keep the GIF as the only photo until its rejection check. The picker can display its
+    # creation time instead of the indexed modification time used by PNG fixtures.
+    stage_album("unsupported.gif"); open_album(); cancel_system_picker()
     screenshot("01e-album-cancel-and-reopen")
     tap("收起提示")
     tap("导航 · 设备连接")
@@ -449,10 +452,9 @@ try:
     screenshot("06-disguised-file-rejected")
     tap("收起提示")
     wait("GRBL-demo.nc")
-    stage_album("valid.png")
     for _ in range(1):
         open_album(); cancel_system_picker(); wait("GRBL-demo.nc"); tap("收起提示")
-    choose_bitmap("unsupported.gif")
+    choose_bitmap("unsupported.gif", only_photo=True)
     wait("不支持此文件格式"); wait("GRBL-demo.nc"); tap("收起提示")
     choose_bitmap("valid.png")
     wait("已检查 ·")
