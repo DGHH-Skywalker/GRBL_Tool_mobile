@@ -16,6 +16,7 @@ from zoneinfo import ZoneInfo
 
 APP = "io.github.dghhskywalker.grbltoolmobile"
 OUT = pathlib.Path("artifacts/demo-smoke")
+RENAMED_DOCUMENTS = ("drawing.jpg", "vector.txt", "path-without-extension")
 OUT.mkdir(parents=True, exist_ok=True)
 
 
@@ -86,18 +87,40 @@ def preview_bounds():
     return tuple(map(int, re.findall(r"\d+", node.get("bounds"))))
 
 
-def visible_artwork_width(bounds, bitmap):
-    # Sample the middle of the canvas, clear of the fit button.
+def screen_pixels():
     screen = adb("exec-out", "screencap")
     width, height, pixel_format = struct.unpack_from("<III", screen)
     assert pixel_format in (1, 2), f"Unexpected screencap pixel format {pixel_format}"
     rows = memoryview(screen)[len(screen) - width * height * 4:]
+    def pixel(x, y):
+        index = (y * width + x) * 4
+        return rows[index:index + 3]
+    return pixel
+
+
+def check_home_shadows():
+    # Each near sample is outside its control but inside the visible blur.
+    node_bounds = {node.get("content-desc"): tuple(map(int, re.findall(r"\d+", node.get("bounds"))))
+                   for node in tree().iter("node")}
+    pixel = screen_pixels()
+    for label in ("尚未导入作品，打开图像处理", "任务路径"):
+        left, top, _, bottom = node_bounds[label]
+        center = (top + bottom) // 2
+        assert sum(pixel(left - 2, center)) + 3 < sum(pixel(left - 24, center)), f"Clipped side shadow: {label}"
+    for label in ("导入图片", "开始加工", "底部导航"):
+        left, _, right, bottom = node_bounds[label]
+        center = (left + right) // 2
+        assert sum(pixel(center, bottom + 3)) + 6 < sum(pixel(center, bottom + 26)), f"Clipped bottom shadow: {label}"
+
+
+def visible_artwork_width(bounds, bitmap):
+    # Sample the middle of the canvas, clear of the fit button.
+    pixel = screen_pixels()
     left, top, right, bottom = bounds
     colored = []
     for y in range((top * 2 + bottom) // 3, (top + bottom * 2) // 3, 3):
         for x in range(left + 6, right - 6, 2):
-            i = (y * width + x) * 4
-            r, g, b = rows[i:i+3]
+            r, g, b = pixel(x, y)
             matches = max(r, g, b) < 32 if bitmap else b - r > 75 and g - r > 40
             if matches:
                 colored.append(x)
@@ -177,10 +200,17 @@ def fixture_files():
     (directory / "unsupported.gif").write_bytes(base64.b64decode("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"))
     (directory / "fake.svg").write_bytes(b"%PDF-1.7 disguised SVG")
     (directory / "fixture.nc").write_text("G21 G90\nM5\nG0 X0 Y0\nM4 S100\nG1 X1 Y1 F300\nM5\n")
+    (directory / "drawing.jpg").write_bytes(png)
+    (directory / "vector.txt").write_text('<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20" fill="black"/></svg>')
+    shutil.copyfile(directory / "fixture.nc", directory / "path-without-extension")
     for path in directory.iterdir():
-        if path.suffix in (".png", ".gif"): continue
-        adb("push", str(path), "/sdcard/Download/" + path.name)
-        adb("shell", "am", "broadcast", "-a", "android.intent.action.MEDIA_SCANNER_SCAN_FILE", "-d", "file:///sdcard/Download/" + path.name)
+        if path.suffix not in (".png", ".gif") and path.name not in RENAMED_DOCUMENTS:
+            stage_document(path)
+
+
+def stage_document(path):
+    adb("push", str(path), "/sdcard/Download/" + path.name)
+    adb("shell", "am", "broadcast", "-a", "android.intent.action.MEDIA_SCANNER_SCAN_FILE", "-d", "file:///sdcard/Download/" + path.name)
 
 
 def stage_album(name):
@@ -242,8 +272,8 @@ def choose_bitmap(name, only_photo=False):
                 tap(title); break
 
 
-def choose_document(category, name):
-    tap("导入作品"); tap("导入文件"); tap(category)
+def choose_document(name):
+    tap("导入作品"); tap("导入文件")
     wait(name, timeout=40, exact=False)
     # DocumentsUI thumbnail descriptions also contain the name and open ACTION_VIEW previews.
     # Click the actual filename label to return the document to the requesting application.
@@ -333,6 +363,7 @@ try:
         actual = [int(n) / 2.5 for n in re.findall(r"\d+", node.get("bounds"))]
         assert max(abs(a - b) for a, b in zip(actual, expected)) <= 8, (label, actual, expected)
     screenshot("00-design-home-360x780")
+    check_home_shadows()
     if os.environ.get("SMOKE_UI_SCOPE") == "preview":
         check_preview_update()
         sys.exit(0)
@@ -444,19 +475,19 @@ try:
     a, b, c, d = map(int, re.findall(r"\d+", save.get("bounds")))
     adb("shell", "input", "tap", str((a + c) // 2), str((b + d) // 2))
     wait("已导出 · grbl-diagnostics.txt")
-    assert b"GRBL Tool Mobile 0.8.1" in adb("shell", "cat", "/sdcard/Download/grbl-diagnostics.txt")
+    assert b"GRBL Tool Mobile 0.8.2" in adb("shell", "cat", "/sdcard/Download/grbl-diagnostics.txt")
     screenshot("05c-export-complete")
-    tap("收起提示"); tap("导航 · 软件设置"); tap("关于"); wait("GRBL Tool Mobile 0.8.1"); tap("返回")
+    tap("收起提示"); tap("导航 · 软件设置"); tap("关于"); wait("GRBL Tool Mobile 0.8.2"); tap("返回")
     tap("导航 · 图像处理")
-    choose_document("矢量 · SVG", "fake.svg")
-    wait("文档内容无效")
+    choose_document("fake.svg")
+    wait("文件内容无效")
     screenshot("06-disguised-file-rejected")
     tap("收起提示")
     wait("GRBL-demo.nc")
     for _ in range(1):
         open_album(); cancel_system_picker(); wait("GRBL-demo.nc"); tap("收起提示")
     choose_bitmap("unsupported.gif", only_photo=True)
-    wait(("不支持此文件格式", "文件与所选导入类别不一致", "相册图片需为 PNG、JPG、WebP 或 BMP 格式"))
+    wait(("不支持此文件格式", "不支持此图片格式", "文件内容无效"))
     wait("GRBL-demo.nc"); tap("收起提示")
     choose_bitmap("valid.png")
     wait("已检查 ·")
@@ -464,6 +495,14 @@ try:
     wait("行 ·", timeout=40)
     no_scroll()
     screenshot("07-supported-file-import")
+    for name in RENAMED_DOCUMENTS:
+        stage_document(OUT / "fixtures" / name)
+        choose_document(name)
+        info = wait("已检查 ·")
+        assert info.get("text", "").splitlines()[0] == name
+        tap("生成任务")
+        wait("行 ·", timeout=40)
+    screenshot("07-content-detection-and-generation")
     choose_bitmap("complex.png")
     wait("已检查 ·")
     tap("加工参数")

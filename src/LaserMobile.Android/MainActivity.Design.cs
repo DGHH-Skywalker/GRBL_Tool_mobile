@@ -37,7 +37,22 @@ public sealed partial class MainActivity
 
     private static int[] DisabledState => [-Android.Resource.Attribute.StateEnabled];
 
-    private LinearLayout Column() => new(this) { Orientation = Orientation.Vertical };
+    private LinearLayout Column()
+    {
+        var column = new LinearLayout(this) { Orientation = Orientation.Vertical };
+        column.SetClipChildren(false);
+        column.SetClipToPadding(false);
+        return column;
+    }
+
+    private FrameLayout UnclippedFrame()
+    {
+        var frame = new FrameLayout(this);
+        frame.SetClipChildren(false);
+        frame.SetClipToPadding(false);
+        return frame;
+    }
+
     private GradientDrawable Surface(string color, int radius = 18)
     {
         var drawable = new GradientDrawable();
@@ -140,7 +155,7 @@ public sealed partial class MainActivity
     private void BuildJob()
     {
         var page = pages[ProcessPage];
-        var host = new FrameLayout(this);
+        var host = UnclippedFrame();
         host.SetPadding(Dp(32), 0, Dp(32), 0);
         page.AddView(host, new LinearLayout.LayoutParams(-1, 0, 1));
         var content = Column();
@@ -264,7 +279,7 @@ public sealed partial class MainActivity
 
     private void RefreshProcess(SessionSnapshot? snapshot, ExecutionSnapshot? execution, bool active)
     {
-        SetLabel(processName, string.IsNullOrEmpty(sourceName) ? "尚未导入作品" : sourceName);
+        SetLabel(processName, source?.Name ?? "尚未导入作品");
         string shortcut = $"{processName.Text}，打开图像处理";
         if (processMetadata.ContentDescription != shortcut) processMetadata.ContentDescription = shortcut;
         string detail = source is null ? "从图库或历史记录导入" : converting ? "正在生成任务…"
@@ -313,7 +328,7 @@ public sealed partial class MainActivity
         Setting(page, "历史记录", "打开已保存的作品与执行详情", () => ShowPage(HistoryPage));
         Setting(page, "图像与加工参数", "算法、尺寸和生成参数", () => { ShowPage(ArtworkPage); artworkTabs(1); });
         Setting(page, "设备诊断", "USB、串口与控制器维护", () => { ShowPage(DevicePage); deviceTabs(3); });
-        Setting(page, "关于", "界面使用 HarmonyOS Sans SC", () => ShowPagedText("GRBL Tool Mobile 0.8.1",
+        Setting(page, "关于", "界面使用 HarmonyOS Sans SC", () => ShowPagedText("GRBL Tool Mobile 0.8.2",
             "界面使用 HarmonyOS Sans SC\n© 2021 Huawei Device Co., Ltd.\nGPL-3.0-or-later\nOpenCV / OpenCvSharp / Sdcb：Apache-2.0\nUSBSerialForAndroid / SkiaSharp / Svg.Skia：MIT\nClipper2：Boost-1.0\nCyotek：MIT"));
     }
 

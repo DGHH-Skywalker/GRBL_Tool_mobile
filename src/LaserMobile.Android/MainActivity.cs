@@ -62,8 +62,7 @@ public sealed partial class MainActivity : Activity
     private StoredJob? selected;
     private CancellationTokenSource? conversion;
     private string jobName = "未命名";
-    private byte[]? source;
-    private string sourceName = "";
+    private ValidatedImport? source;
     private ISharedPreferences preferences = null!;
     private readonly List<EditText> savedInputs = [];
     private async Task Scan()
@@ -108,7 +107,7 @@ public sealed partial class MainActivity : Activity
         areaWidth.Text = limits.Width.ToString(CultureInfo.InvariantCulture); areaHeight.Text = limits.Height.ToString(CultureInfo.InvariantCulture);
         maxFeed.Text = limits.MaxFeed.ToString(CultureInfo.InvariantCulture); maxPower.Text = limits.MaxPower.ToString(CultureInfo.InvariantCulture);
         sourceThumbnail?.Dispose(); sourceThumbnail = null;
-        source = Encoding.ASCII.GetBytes(job.Content); sourceName = Path.ChangeExtension(job.Name, ".nc");
+        source = new(ImportKind.Gcode, Path.ChangeExtension(job.Name, ".nc"), Encoding.ASCII.GetBytes(job.Content));
         if (IsDestroyed) return;
         selected = job; prepared = result; jobName = job.Name; imagePreparation = null; draft.Commit(draft.Revision);
         preview?.Dispose(); preview = new ToolpathPreview(result); artwork.Text = Description(); FitPreviews();
@@ -132,17 +131,21 @@ public sealed partial class MainActivity : Activity
         areaWidth.Text = "40"; areaHeight.Text = "40"; maxFeed.Text = "1200"; maxPower.Text = "1000";
         var sample = new StringBuilder("G21 G90 G54 G17 G94\nM5\nG0 X5 Y5\nM4 S100\n");
         for (int i = 0; i < 96; i++) sample.Append(FormattableString.Invariant($"G1 X{(i % 2 == 0 ? 25 : 5)} Y{5 + i * .2:0.#} F600\n"));
-        sample.Append("M5\nG0 X0 Y0\n"); source = Encoding.ASCII.GetBytes(sample.ToString()); sourceName = "GRBL-demo.nc"; InvalidateDraft();
+        sample.Append("M5\nG0 X0 Y0\n");
+        sourceThumbnail?.Dispose(); sourceThumbnail = null;
+        source = new(ImportKind.Gcode, "GRBL-demo.nc", Encoding.ASCII.GetBytes(sample.ToString()));
+        InvalidateDraft();
         await Prepare(); ShowPage(ProcessPage);
     }
     private static double Value(EditText input) => double.TryParse(input.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out var v) && double.IsFinite(v) ? v : throw new FormatException("请输入有效数字（小数点使用 .）");
     private JobLimits Limits() { var l = new JobLimits(Value(areaWidth), Value(areaHeight), Value(maxFeed), Value(maxPower)); l.Validate(); return l; }
     private async Task Prepare()
     {
-        if (source is null) throw new InvalidOperationException("请先导入作品");
+        if (source is not { } artworkSource) throw new InvalidOperationException("请先导入作品");
         if (converting) throw new InvalidOperationException("任务正在生成，请先取消当前生成");
-        var data = source; var name = sourceName; var limits = Limits(); var revision = draft.Revision;
-        bool image = IsArtwork(name);
+        var (kind, name, data) = artworkSource;
+        var limits = Limits(); var revision = draft.Revision;
+        bool image = kind is ImportKind.Bitmap or ImportKind.Svg;
         var rasterMode = generationMode switch
         {
             GenerationMode.Threshold => RasterMode.Threshold, GenerationMode.FloydSteinberg => RasterMode.FloydSteinberg,
@@ -159,7 +162,7 @@ public sealed partial class MainActivity : Activity
         try
         {
             artwork.Text = "正在准备任务…";
-            var converted = await Task.Run(() => image ? ArtworkImporter.ConvertDetailed(data, name, settings, limits, vector, conversion.Token, options: options, contours: contour) : null, conversion.Token);
+            var converted = await Task.Run(() => image ? ArtworkImporter.ConvertDetailed(data, kind, settings, limits, vector, conversion.Token, options: options, contours: contour) : null, conversion.Token);
             var result = converted?.Analysis ?? await Task.Run(() => GcodeProgram.Prepare(Encoding.ASCII.GetString(data), limits), conversion.Token);
             conversion.Token.ThrowIfCancellationRequested();
             if (revision != draft.Revision) throw new InvalidOperationException("输入已更新，请重新生成任务");
@@ -180,7 +183,6 @@ public sealed partial class MainActivity : Activity
         if (w != Math.Truncate(w) || h != Math.Truncate(h) || w is < 16 or > 4096 || h is < 16 or > 4096) throw new ArgumentException("最大处理像素需为 16–4096 的整数");
         var value = new ImageProcessingOptions((int)w, (int)h, Value(imageMaxWidth), Value(imageMaxHeight)); value.Validate(); return value;
     }
-    private static bool IsArtwork(string name) => ImportFormats.ForName(name).Kind is ImportKind.Bitmap or ImportKind.Svg;
     private string Description() => prepared is null ? "尚未生成" : $"{jobName}\n{prepared.Plan.Lines.Count} 行 · {(imagePreparation?.WidthMillimeters ?? prepared.MaxX):0.##} × {(imagePreparation?.HeightMillimeters ?? prepared.MaxY):0.##} mm · {TimeSpan.FromSeconds(prepared.EstimatedSeconds):hh\\:mm\\:ss}" + (imagePreparation is null ? "" : (imagePreparation.WidthPixels > 0 ? $"\n处理 {imagePreparation.WidthPixels}×{imagePreparation.HeightPixels} px · {(imagePreparation.ProcessingMethod is { } method ? "OpenCV " + method : AlgorithmNames[(int)generationMode])}" : "\nSVG 矢量路径"));
     private async Task StartSelected(bool frame)
     {

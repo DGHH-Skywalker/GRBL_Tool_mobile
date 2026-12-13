@@ -30,7 +30,8 @@ public sealed partial class MainActivity
     private Action<bool> historyMode = _ => { };
     private readonly List<LinearLayout> secondaryBars = [];
     private bool importing;
-    private ImportKind? pendingImport;
+    private enum ImportSource { Gallery, ArtworkFile, DeviceProfile }
+    private ImportSource? pendingImport;
     private LinearLayout libraryPager = null!, historyPager = null!;
     private int libraryCardHeight, historyCardHeight;
     private Button libraryPrevious = null!, libraryNext = null!, historyPrevious = null!, historyNext = null!;
@@ -42,13 +43,14 @@ public sealed partial class MainActivity
         library = new JobLibrary(Path.Combine(FilesDir!.AbsolutePath, "jobs"));
         executions = new ExecutionStore(Path.Combine(FilesDir.AbsolutePath, "executions.sqlite"));
         if (DeviceExecutionService.Current is null && SimulationService.Current is null) executions.RecoverInterrupted();
-        if (savedInstanceState?.ContainsKey("pendingImport") == true)
-        { pendingImport = (ImportKind)savedInstanceState.GetInt("pendingImport"); pendingImportRequest = savedInstanceState.GetInt("pendingImportRequest"); }
+        if (savedInstanceState?.ContainsKey("pendingImportSource") == true)
+        { pendingImport = (ImportSource)savedInstanceState.GetInt("pendingImportSource"); pendingImportRequest = savedInstanceState.GetInt("pendingImportRequest"); }
         nextPickerRequest = savedInstanceState?.GetInt("nextPickerRequest", 200) ?? 200;
         if (savedInstanceState?.GetString("pendingExport") is { } file && file == Path.GetFileName(file) && file.StartsWith("export-", StringComparison.Ordinal) && file.EndsWith(".txt", StringComparison.Ordinal))
         { pendingExportFile = Path.Combine(CacheDir!.AbsolutePath, file); pendingExportName = savedInstanceState.GetString("pendingExportName"); pendingExportRequest = savedInstanceState.GetInt("pendingExportRequest"); }
-        var windowContent = new FrameLayout(this);
-        root = new LinearLayout(this) { Orientation = Orientation.Vertical, FocusableInTouchMode = true };
+        var windowContent = UnclippedFrame();
+        root = Column();
+        root.FocusableInTouchMode = true;
         root.SetBackgroundColor(Android.Graphics.Color.ParseColor(PageColor));
         windowContent.AddView(root, new FrameLayout.LayoutParams(-1, -1));
         SetContentView(windowContent);
@@ -59,7 +61,7 @@ public sealed partial class MainActivity
         contourProfile = (ContourProfile)Math.Clamp(preferences.GetInt("contourProfile", 0), 0, 3);
         generationMode = (GenerationMode)Math.Clamp(preferences.GetInt("generationMode", 0), 0, AlgorithmNames.Length - 1);
         BuildNotice();
-        var body = new FrameLayout(this);
+        var body = UnclippedFrame();
         root.AddView(body, new LinearLayout.LayoutParams(-1, 0, 1));
         for (int i = 0; i <= SettingsPage; i++)
         {
@@ -116,7 +118,7 @@ public sealed partial class MainActivity
         v.SetMaxLines(maxLines); v.SetTextColor(TextColor); v.SetPadding(0, Dp(3), 0, Dp(3)); parent.AddView(v); return v;
     }
     private LinearLayout Row(LinearLayout parent)
-    { var row = new LinearLayout(this) { Orientation = Orientation.Horizontal }; row.SetGravity(GravityFlags.CenterVertical); parent.AddView(row); return row; }
+    { var row = Column(); row.Orientation = Orientation.Horizontal; row.SetGravity(GravityFlags.CenterVertical); parent.AddView(row); return row; }
     private EditText Number(LinearLayout page, string title, string value, string key)
     {
         Label(page, title, 12, 1);
@@ -226,7 +228,7 @@ public sealed partial class MainActivity
         row = Row(parts[2]); var usbSettings = ReadUsbSettings();
         dtrButton = Button(row, "DTR · " + LineName(usbSettings.Dtr), () => { ChooseLine(true); return Task.CompletedTask; }); dtrButton.ContentDescription = "设置 DTR";
         rtsButton = Button(row, "RTS · " + LineName(usbSettings.Rts), () => { ChooseLine(false); return Task.CompletedTask; }); rtsButton.ContentDescription = "设置 RTS";
-        Button(parts[2], "导入设备配置 JSON", () => OpenPicker(ImportKind.DeviceProfile));
+        Button(parts[2], "导入设备配置 JSON", () => OpenPicker(ImportSource.DeviceProfile));
         p = parts[3]; Label(p, "设备维护", 12, 1);
         row = Row(p); Button(row, "硬件回零", async () => { if (await Ask("回零", "确认回零开关、方向与设备 $22=1 配置？")) await Session().Home(true); }); Button(row, "报警解锁", async () => { if (await Ask("解锁", "确认已处理报警原因并检查位置？")) await Session().Unlock(true); });
         row = Row(p); Button(row, "选择工作模式", () => Session().SelectStandardFrame()); Button(row, "软件复位", async () => { if (await Ask("软件复位", "清除控制器队列并重新读取配置？")) await Session().ResetController(true); });
@@ -234,7 +236,7 @@ public sealed partial class MainActivity
         row = Row(p); Button(row, "模拟报警", () => { Demo().InjectAlarm(); return Task.CompletedTask; }); Button(row, "模拟复位", () => { Demo().InjectReset(); return Task.CompletedTask; });
         row = Row(p); Button(row, "模拟断线", () => { Demo().InjectDisconnect(); return Task.CompletedTask; }); Button(row, "协议日志", () => { ShowPagedText("协议日志", string.Join('\n', Session().Log)); return Task.CompletedTask; });
         row = Row(p); Button(row, "导出日志", () => ExportDocument(22, "grbl-diagnostics.txt"));
-        Button(row, "关于", () => { ShowPagedText("GRBL Tool Mobile 0.8.1", "界面使用 HarmonyOS Sans SC\nGPL-3.0-or-later\nOpenCV / OpenCvSharp / Sdcb：Apache-2.0\nUSBSerialForAndroid / SkiaSharp / Svg.Skia：MIT\nClipper2：Boost-1.0\nCyotek 抖动：MIT\n源码 github.com/DGHH-Skywalker/GRBL_Tool_mobile"); return Task.CompletedTask; });
+        Button(row, "关于", () => { ShowPagedText("GRBL Tool Mobile 0.8.2", "界面使用 HarmonyOS Sans SC\nGPL-3.0-or-later\nOpenCV / OpenCvSharp / Sdcb：Apache-2.0\nUSBSerialForAndroid / SkiaSharp / Svg.Skia：MIT\nClipper2：Boost-1.0\nCyotek 抖动：MIT\n源码 github.com/DGHH-Skywalker/GRBL_Tool_mobile"); return Task.CompletedTask; });
     }
     private async Task ArmDevice() { if (await Ask("设备就绪", "确认设备配置、工作原点与工作区域？")) await Session().Arm(true); }
     private async Task DisconnectDevice()
@@ -399,7 +401,7 @@ public sealed partial class MainActivity
     }
     protected override void OnSaveInstanceState(Bundle outState)
     {
-        if (pendingImport is { } kind) { outState.PutInt("pendingImport", (int)kind); outState.PutInt("pendingImportRequest", pendingImportRequest); }
+        if (pendingImport is { } selection) { outState.PutInt("pendingImportSource", (int)selection); outState.PutInt("pendingImportRequest", pendingImportRequest); }
         outState.PutInt("nextPickerRequest", nextPickerRequest);
         if (pendingExportFile is { } file) { outState.PutString("pendingExport", Path.GetFileName(file)); outState.PutString("pendingExportName", pendingExportName); outState.PutInt("pendingExportRequest", pendingExportRequest); }
         outState.PutInt("currentPage", currentPage); base.OnSaveInstanceState(outState);

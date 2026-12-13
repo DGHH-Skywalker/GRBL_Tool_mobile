@@ -18,12 +18,16 @@ public static class ArtworkImporter
     public static ProgramAnalysis Convert(byte[] bytes, string name, RasterSettings settings, JobLimits limits, bool outline, CancellationToken token, ImageEdits? edits = null, ImageProcessingOptions? options = null, ContourSettings? contours = null)
         => ConvertDetailed(bytes, name, settings, limits, outline, token, edits, options, contours).Analysis;
     public static Conversion ConvertDetailed(byte[] bytes, string name, RasterSettings settings, JobLimits limits, bool outline, CancellationToken token, ImageEdits? edits = null, ImageProcessingOptions? options = null, ContourSettings? contours = null)
+        => ConvertDetailed(bytes, ImportValidator.LooksLikeXml(bytes) ? ImportKind.Svg : ImportKind.Bitmap, settings, limits, outline, token, edits, options, contours);
+
+    public static Conversion ConvertDetailed(byte[] bytes, ImportKind kind, RasterSettings settings, JobLimits limits, bool outline, CancellationToken token, ImageEdits? edits = null, ImageProcessingOptions? options = null, ContourSettings? contours = null)
     {
         token.ThrowIfCancellationRequested();
-        if (bytes.Length > 16_000_000) throw new InvalidDataException("素材超过 16 MB");
+        if (kind is not (ImportKind.Bitmap or ImportKind.Svg)) throw new ArgumentOutOfRangeException(nameof(kind));
+        if (bytes.Length > ImportFormats.MaximumBytes(kind)) throw new InvalidDataException("素材超过大小上限");
         options ??= ImageProcessingOptions.For(limits); options.Validate();
         if (!double.IsFinite(settings.LineSpacing) || settings.LineSpacing is < .05 or > 2 || !double.IsFinite(settings.Gamma) || settings.Gamma is < .1 or > 5 || !double.IsFinite(settings.Feed) || settings.Feed <= 0 || settings.Feed > limits.MaxFeed || !double.IsFinite(settings.Power) || settings.Power <= 0 || settings.Power > limits.MaxPower) throw new ArgumentException("转换参数超限");
-        if (name.EndsWith(".svg", StringComparison.OrdinalIgnoreCase))
+        if (kind == ImportKind.Svg)
         {
             var xml = ValidateSvg(bytes);
             if (outline && contours is null)

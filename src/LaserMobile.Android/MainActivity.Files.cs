@@ -39,7 +39,7 @@ public sealed partial class MainActivity
         var subtitle = Label(screen, "从图库或历史记录中导入", 16, 2);
         subtitle.Gravity = Android.Views.GravityFlags.Center;
         Gap(screen, 6);
-        AddImportSource(screen, "图库", Resource.Drawable.ic_gallery, () => OpenPicker(ImportKind.Bitmap));
+        AddImportSource(screen, "图库", Resource.Drawable.ic_gallery, () => OpenPicker(ImportSource.Gallery));
         Gap(screen, 12);
         AddImportSource(screen, "历史记录", Resource.Drawable.ic_history, () =>
         {
@@ -47,32 +47,24 @@ public sealed partial class MainActivity
             return Task.CompletedTask;
         });
         var extra = Row(screen);
-        Button(extra, "导入文件", OpenArtworkDocuments);
+        Button(extra, "导入文件", () => { ClosePanel(); return OpenPicker(ImportSource.ArtworkFile); });
         var cancel = Button(extra, "取消", () => { ClosePanel(); return Task.CompletedTask; });
         cancel.ContentDescription = "返回";
         return Task.CompletedTask;
     }
-    private Task OpenArtworkDocuments()
-    {
-        Choices("导入文件", ["矢量 · SVG", "加工文件 · NC / G-code / GC / NGC / TAP / CNC"],
-            index => OpenPicker(index == 0 ? ImportKind.Svg : ImportKind.Gcode));
-        return Task.CompletedTask;
-    }
-
-    private Task OpenPicker(ImportKind kind)
+    private Task OpenPicker(ImportSource selection)
     {
         if (importing || converting || pendingImport is not null || pendingExportFile is not null) throw new InvalidOperationException("请先完成或取消当前导入、导出或生成");
-        pendingImport = kind; pendingImportRequest = NextPickerRequest(); ClearNotice();
+        pendingImport = selection; pendingImportRequest = NextPickerRequest(); ClearNotice();
         try
         {
-            if (kind == ImportKind.Bitmap) LaunchPhotoPicker();
+            if (selection == ImportSource.Gallery) LaunchPhotoPicker();
             else
             {
-                var format = ImportFormats.Get(kind);
                 using var intent = new Intent(Intent.ActionOpenDocument); intent.AddCategory(Intent.CategoryOpenable);
-                intent.SetType(format.MimeTypes.Count == 1 ? format.MimeTypes[0] : "*/*");
+                intent.SetType("*/*");
                 intent.PutExtra("android.provider.extra.INITIAL_URI", Android.Net.Uri.Parse("content://com.android.externalstorage.documents/document/primary%3ADownload"));
-                intent.PutExtra(Intent.ExtraMimeTypes, format.MimeTypes.ToArray()); intent.PutExtra(Intent.ExtraAllowMultiple, false);
+                intent.PutExtra(Intent.ExtraAllowMultiple, false);
                 LaunchPicker(intent, pendingImportRequest);
             }
         }
@@ -90,7 +82,7 @@ public sealed partial class MainActivity
             catch (ActivityNotFoundException) { }
         }
         using var gallery = new Intent(Intent.ActionPick, Android.Provider.MediaStore.Images.Media.ExternalContentUri);
-        gallery.SetType("image/*"); gallery.PutExtra(Intent.ExtraMimeTypes, ImportFormats.Get(ImportKind.Bitmap).MimeTypes.ToArray());
+        gallery.SetType("image/*");
         gallery.PutExtra(Intent.ExtraAllowMultiple, false);
         if (gallery.ResolveActivity(PackageManager!) is null) throw new ActivityNotFoundException("系统相册不可用，请启用系统照片选择器或相册应用后重试");
         LaunchPicker(gallery, pendingImportRequest);
@@ -110,7 +102,7 @@ public sealed partial class MainActivity
         {
             await Task.Run(async () =>
             {
-                string content = job is not null ? library.Read(job.Id).Content : "GRBL Tool Mobile 0.8.1\n" + (snapshot?.ToString() ?? "Disconnected") + "\n" + string.Join('\n', log);
+                string content = job is not null ? library.Read(job.Id).Content : "GRBL Tool Mobile 0.8.2\n" + (snapshot?.ToString() ?? "Disconnected") + "\n" + string.Join('\n', log);
                 await File.WriteAllTextAsync(file, content, new UTF8Encoding(false));
             });
             if (IsDestroyed) { ClearPendingExport(); return; }
@@ -126,32 +118,32 @@ public sealed partial class MainActivity
         string? file = pendingExportFile; pendingExportFile = pendingExportName = null; pendingExportRequest = 0;
         if (file is not null) { try { File.Delete(file); } catch (IOException) { } }
     }
-    private async Task<ValidatedImport> ReadAndValidate(Android.Net.Uri uri, ImportKind kind)
+    private async Task<ValidatedImport> ReadAndValidate(Android.Net.Uri uri, ImportSource selection)
     {
         if (uri.Scheme != "content") throw new FormatException("请选择系统相册中的图片或系统文档");
         var resolver = ContentResolver ?? throw new IOException("文件服务不可用");
-        string name = ""; long? declaredSize = null;
-        using (var cursor = resolver.Query(uri, ["_display_name", "_size"], null, null, null))
+        string? name = null;
+        try
         {
+            using var cursor = resolver.Query(uri, ["_display_name"], null, null, null);
             if (cursor?.MoveToFirst() == true)
             {
-            int nameColumn = cursor.GetColumnIndex("_display_name"), sizeColumn = cursor.GetColumnIndex("_size");
-            name = nameColumn >= 0 ? cursor.GetString(nameColumn) ?? "" : "";
-            if (sizeColumn >= 0 && !cursor.IsNull(sizeColumn)) declaredSize = cursor.GetLong(sizeColumn);
+                int nameColumn = cursor.GetColumnIndex("_display_name");
+                if (nameColumn >= 0) name = cursor.GetString(nameColumn);
             }
         }
-        var mime = resolver.GetType(uri);
-        if (kind == ImportKind.Bitmap) name = ImportFormats.PhotoName(name, mime);
-        var format = ImportFormats.CheckMetadata(name, mime, kind);
-        if (declaredSize is { } size && size > format.MaximumBytes) throw new FormatException($"文件超过 {format.MaximumBytes / 1000} KB 上限");
+        catch (Java.Lang.IllegalArgumentException) { /* A provider can omit display metadata. */ }
+        bool deviceProfile = selection == ImportSource.DeviceProfile;
+        int maximumBytes = deviceProfile ? ImportFormats.MaximumBytes(ImportKind.DeviceProfile) : ImportFormats.MaximumArtworkBytes;
         using var stream = resolver.OpenInputStream(uri) ?? throw new IOException("无法读取文件");
         using var output = new MemoryStream(); byte[] buffer = new byte[8192]; int read;
         while ((read = await stream.ReadAsync(buffer)) != 0)
         {
-            if (output.Length + read > format.MaximumBytes) throw new FormatException($"文件超过 {format.MaximumBytes / 1000} KB 上限");
+            if (output.Length + read > maximumBytes) throw new FormatException($"文件超过 {maximumBytes / 1000} KB 上限");
             await output.WriteAsync(buffer.AsMemory(0, read));
         }
-        return ImportValidator.Validate(output.ToArray(), name, mime, kind);
+        var bytes = output.ToArray();
+        return deviceProfile ? ImportValidator.ValidateDeviceProfile(bytes, name) : ImportValidator.ValidateArtwork(bytes, name);
     }
 #pragma warning disable CS0672, CA1422
     protected override async void OnActivityResult(int requestCode, Android.App.Result resultCode, Intent? data)
@@ -179,10 +171,10 @@ public sealed partial class MainActivity
         {
             if (isImport)
             {
-                if (expected is not { } kind) throw new FormatException("导入类型已失效，请重新选择文件");
+                if (expected is not { } selection) throw new FormatException("导入类型已失效，请重新选择文件");
                 if (importing) throw new InvalidOperationException("文件正在检查");
-                importing = true; UpdateActionAvailability(); artwork.Text = expected == ImportKind.Bitmap ? "正在检查相册图片…" : "正在检查文件…";
-                var accepted = await Task.Run(() => ReadAndValidate(uri, kind));
+                importing = true; UpdateActionAvailability(); artwork.Text = selection == ImportSource.Gallery ? "正在检查相册图片…" : "正在检查文件…";
+                var accepted = await Task.Run(() => ReadAndValidate(uri, selection));
                 if (IsDestroyed) return;
                 if (accepted.Kind == ImportKind.DeviceProfile)
                 {
@@ -203,8 +195,8 @@ public sealed partial class MainActivity
                     sourceThumbnail = null;
                     return;
                 }
-                source = accepted.Bytes; sourceName = accepted.Name; selected = null; prepared = null; preview?.Dispose(); preview = null; imagePreparation = null; ClearNotice();
-                InvalidateDraft(); artwork.Text = $"{sourceName}\n已检查 · {source.Length / 1000.0:0.#} KB";
+                source = accepted; selected = null; prepared = null; preview?.Dispose(); preview = null; imagePreparation = null; ClearNotice();
+                InvalidateDraft(); artwork.Text = $"{accepted.Name}\n已检查 · {accepted.Bytes.Length / 1000.0:0.#} KB";
                 FitPreviews(); if (currentPage != ProcessPage) { ShowPage(ArtworkPage); artworkTabs(0); }
             }
             else

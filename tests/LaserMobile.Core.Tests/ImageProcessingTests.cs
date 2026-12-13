@@ -47,7 +47,7 @@ public sealed class ImageProcessingTests
     [Fact] public void LargePhoneJpegIsAcceptedAndDownsampledInsteadOfRejectedAt12Megapixels()
     {
         var jpeg = Picture(2000, 6500, SKEncodedImageFormat.Jpeg);
-        Assert.Equal(ImportKind.Bitmap, ImportValidator.Validate(jpeg, "photo.jpg", "image/jpeg", ImportKind.Bitmap).Kind);
+        Assert.Equal(ImportKind.Bitmap, ImportValidator.ValidateArtwork(jpeg, "photo.bin").Kind);
         var result = ArtworkImporter.ConvertDetailed(jpeg, "photo.jpg", Settings, Limits, false, default, options: new(128, 128, 20, 20));
         Assert.True(result.Image.WidthPixels <= 128 && result.Image.HeightPixels <= 128);
         Assert.Equal(20, result.Image.HeightMillimeters, 4);
