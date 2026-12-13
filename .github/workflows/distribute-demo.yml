@@ -8,7 +8,7 @@ permissions:
   actions: read
   contents: write
 concurrency:
-  group: distribute-demo-0.8.1
+  group: distribute-demo-0.8.2
   cancel-in-progress: false
 jobs:
   release:
@@ -17,11 +17,11 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
-      SOURCE_RUN: '48983807515'
-      SOURCE_SHA: '8306dab31eec03bce8ec5922ab688de21754c77e'
-      APK_SHA256: '46b4d4e4a603ec829751390cd22ad9e10873088d2d8b8e1575ca73d736ce8433'
-      RELEASE_TAG: 'v0.8.1-demo'
-      APK_NAME: 'GRBL-Tool-Mobile-0.8.1.apk'
+      SOURCE_RUN: '49096128061'
+      SOURCE_SHA: '5cca9c89264880996b38d890b86ce38308cb9dc5'
+      APK_SHA256: '804841c3214989bfb99cf3dde1fbaa23c558ff05d8ac3d1c1e835d3ef37b933b'
+      RELEASE_TAG: 'v0.8.2-demo'
+      APK_NAME: 'GRBL-Tool-Mobile-0.8.2.apk'
     steps:
       - name: Verify source workflow succeeded at the audited commit
         shell: bash
@@ -59,13 +59,13 @@ jobs:
             exit 0
           fi
           cat > release-notes.md <<'NOTES'
-          已通过 124 项核心测试及 Android API 35 模拟器加工预览专项验收的 0.8.1 演示版。
+          已通过 114 项核心测试及 Android API 35 模拟器导入、阴影和预览专项验收的 0.8.2 演示版。
 
           安装：Android 10 及以上，ARM64 / x86_64。下载 APK 后安装，在设备页点击“体验完整演示”。
 
-          加工首页支持单指拖动与双指缩放，触摸“适合屏幕”复位。点击文件信息条进入当前作品的图像处理预览。
-          图像处理集中为预览和加工参数。签名 APK 源码修订为 335ddfdff1a42dac78699fd644ccf47606e9cb26。
+          作品导入按实际内容识别 PNG、JPEG、WebP、BMP、SVG 与 G-code，支持错误后缀和无后缀文件。
+          加工首页恢复文件条、预览框、按钮及底部导航的完整阴影。签名 APK 源码修订为 6f72b3c49b0f55169afcb91076541f75a36ee373。
 
           源码采用 GPL-3.0-or-later；源码和第三方声明包含在本标签对应的仓库中。
           NOTES
-          gh release create "$RELEASE_TAG" "package/$APK_NAME" package/SHA256SUMS.txt --target "$GITHUB_SHA" --prerelease --title 'GRBL Tool Mobile 0.8.1 Demo' --notes-file release-notes.md
+          gh release create "$RELEASE_TAG" "package/$APK_NAME" package/SHA256SUMS.txt --target "$GITHUB_SHA" --prerelease --title 'GRBL Tool Mobile 0.8.2 Demo' --notes-file release-notes.md

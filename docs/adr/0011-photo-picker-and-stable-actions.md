@@ -2,6 +2,8 @@
 
 2026-11-15。位图走 Android 系统照片选择器，SVG/G-code/设备 JSON 使用文档接口。
 
+0.8.2 更新了格式判定。图库和系统文件选择器都将读取内容交给统一验证器，文件名与提供者 MIME 只用于显示或系统浏览。支持的作品可通过文档接口选择。细节见 [文件导入](../MOBILE_UI.md#文件导入白名单)。下文保留 0.8.2 之前的决策记录。
+
 ## 平台接口
 
 采用 Android 自带 Intent 和 ContentResolver，保持现有 C# / 原生 Views 技术栈。优先解析 `android.provider.action.PICK_IMAGES`，覆盖 Android 13 及有系统回移模块的设备；旧 ROM 使用 `ACTION_PICK` 与 `MediaStore.Images.Media.EXTERNAL_CONTENT_URI`。位图路径不回退到文档选择器。清单声明对应可见性 queries；入口不可用或启动异常时恢复按钮并提示。
