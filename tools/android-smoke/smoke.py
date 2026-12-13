@@ -274,12 +274,23 @@ def choose_bitmap(name, only_photo=False):
 
 def choose_document(name):
     tap("导入作品"); tap("导入文件")
-    wait(name, timeout=40, exact=False)
-    # DocumentsUI thumbnail descriptions also contain the name and open ACTION_VIEW previews.
-    # Click the actual filename label to return the document to the requesting application.
-    node = next(n for n in tree().iter("node") if n.get("text") == name)
-    x1, y1, x2, y2 = map(int, re.findall(r"\d+", node.get("bounds")))
-    adb("shell", "input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2))
+    # In grid view, a thumbnail can be visible while its filename is below the fold.
+    # List view fits the fixtures, and an exact match excludes thumbnail preview controls.
+    wait(("List view", "Grid view"), exact=True)
+    if find("List view") is not None:
+        tap("List view")
+    tap(name)
+
+
+def check_renamed_documents():
+    for name in RENAMED_DOCUMENTS:
+        stage_document(OUT / "fixtures" / name)
+        choose_document(name)
+        info = wait("已检查 ·")
+        assert info.get("text", "").splitlines()[0] == name
+        tap("生成任务")
+        wait("行 ·", timeout=40)
+    screenshot("07-content-detection-and-generation")
 
 
 def leave_system_picker(message):
@@ -341,7 +352,8 @@ def check_preview_update():
     assert find("范围预跑") is not None
     no_scroll()
     screenshot("02a-home-file-shortcut")
-    (OUT / "result.txt").write_text("PASS: empty and populated home file shortcut, system photo import, photo and G-code pan/pinch/fit, current artwork preview, no image editing tab, range preview action\n")
+    check_renamed_documents()
+    (OUT / "result.txt").write_text("PASS: complete home shadows, empty and populated home file shortcut, system photo import, photo and G-code pan/pinch/fit, current artwork preview, no image editing tab, range preview action, content-based PNG/SVG/G-code import and generation\n")
 
 
 try:
@@ -495,14 +507,7 @@ try:
     wait("行 ·", timeout=40)
     no_scroll()
     screenshot("07-supported-file-import")
-    for name in RENAMED_DOCUMENTS:
-        stage_document(OUT / "fixtures" / name)
-        choose_document(name)
-        info = wait("已检查 ·")
-        assert info.get("text", "").splitlines()[0] == name
-        tap("生成任务")
-        wait("行 ·", timeout=40)
-    screenshot("07-content-detection-and-generation")
+    check_renamed_documents()
     choose_bitmap("complex.png")
     wait("已检查 ·")
     tap("加工参数")
