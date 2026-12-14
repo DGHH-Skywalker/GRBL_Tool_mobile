@@ -1,0 +1,27 @@
+name: Downloadable build 14 preview
+on: workflow_dispatch
+permissions:
+  actions: read
+  contents: write
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      SHA: 3a57a67bbea4d5d5b4460107a6113d68ade3f632
+      APK: GRBL-Tool-Mobile-0.9.1.apk
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-apk
+          run-id: 49222045177
+          github-token: ${{ github.token }}
+      - run: |
+          set -euo pipefail
+          gh api repos/$GH_REPO/actions/runs/49222045177/jobs | jq -e --arg sha "$SHA" '[.jobs[]|select(.head_sha==$sha and (.name=="core" or .name=="android") and .conclusion=="success")]|length==2'
+          sha256sum -c SHA256SUMS.txt
+          mv *-Signed.apk "$APK"
+          sha256sum "$APK" > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          gh release create v0.9.1-rc14 "$APK" SHA256SUMS.txt --target "$SHA" --prerelease --title 'GRBL Tool Mobile 0.9.1 测试版 14' --notes '复用 LaserGRBL 单轴点动和光栅分段，增加复位同步、USB 兼容读取、功率显示及分区诊断。核心测试已通过，完整模拟器回归及真机验证另行记录。'
