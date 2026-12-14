@@ -84,6 +84,40 @@ public sealed class SessionWorkflowTests
     }
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task CoordinateChangeDiscardsOffsetReceivedBeforeAcknowledgement(bool setOrigin)
+    {
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            var controller = new Controller();
+            var store = new ExecutionStore(Path.Combine(root.FullName, "runs.sqlite"));
+            await using var session = new DeviceSession(controller, store);
+            session.Run(configureOnConnect: true);
+            await SessionTestReadiness.ConfiguredIdle(session);
+            controller.SuppressStatus = true;
+
+            // An earlier poll returns the old WCO just before the coordinate change is acknowledged.
+            if (setOrigin) await session.SetOrigin();
+            else await session.SelectStandardFrame();
+            await Wait(() => session.Snapshot.Readiness == "等待最新坐标");
+
+            controller.EmitStatus("<Idle|MPos:-9,16,0>");
+            await Wait(() => session.Snapshot.Position.Contains("X -9", StringComparison.Ordinal));
+            Assert.Null(session.Snapshot.WorkX);
+            Assert.Null(session.Snapshot.WorkY);
+            Assert.False(session.Snapshot.CanArm);
+
+            controller.EmitStatus("<Idle|MPos:-9,16,0|WCO:-9,16,0>");
+            await Wait(() => session.Snapshot.CanArm);
+            Assert.Equal(0d, session.Snapshot.WorkX);
+            Assert.Equal(0d, session.Snapshot.WorkY);
+        }
+        finally { Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); root.Delete(true); }
+    }
+
+    [Theory]
     [InlineData(31)]
     [InlineData(32)]
     [InlineData(33)]
@@ -113,6 +147,7 @@ public sealed class SessionWorkflowTests
         public System.Collections.Concurrent.ConcurrentBag<string> Writes {get;}=[];
         public volatile bool FailQuery;
         public bool SuppressStatus { get; set; }
+        public void EmitStatus(string status) => channel.Writer.TryWrite(Encoding.ASCII.GetBytes(status + "\n"));
         public void EmitIdle() => channel.Writer.TryWrite("<Idle|WPos:0,0,0>\n"u8.ToArray());
         public ValueTask WriteAsync(ReadOnlyMemory<byte> bytes,CancellationToken token)
         {
@@ -125,6 +160,7 @@ public sealed class SessionWorkflowTests
                 "$I\n"=>"[VER:1.1h]\nok\n",
                 "$$\n"=>"$13=0\n$30=1000\n$32=1\nok\n",
                 "$G\n"=>"[GC: G0 G54 G17 G21 G90 G94 M5]\nok\n",
+                "G10 L20 P1 X0 Y0\n" or "G54 G17 G94\n" => "<Idle|MPos:-9,16,0|WCO:-18,3,0>\nok\n",
                 "!"=>"<Hold:0|WPos:0,0,0>\n",
                 _=>"ok\n"
             };

@@ -165,6 +165,14 @@ public sealed class DeviceSession : IAsyncDisposable
                         if (pending is not null && response is Acknowledgement or CommandError)
                         {
                             lastManagementReply = Now;
+                            // A status already in flight can restore the old offset between TX and ACK.
+                            // Require a position in the new frame even when the controller rejects the change.
+                            if (pending is "origin" or "G54 G17 G94")
+                            {
+                                mpos = wpos = wco = null;
+                                position = "坐标待同步";
+                                controlRevision++;
+                            }
                             if (response is CommandError ce) { error = $"设备命令错误 {ce.Code}"; management.Clear(); InvalidateConfiguration(); }
                             else if (pending == "$G" && management.Count == 0)
                             {
