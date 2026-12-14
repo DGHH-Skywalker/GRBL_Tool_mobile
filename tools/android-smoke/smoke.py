@@ -436,6 +436,9 @@ try:
     tap("导航 · 加工")
     tap("开始加工")
     tap("确认开始加工")
+    # Pause the short demo before traversing the confirmation UI on slow emulators.
+    tap("暂停")
+    wait("已暂停")
     tap("取消加工")
     tap("确认")
     wait("已取消")
