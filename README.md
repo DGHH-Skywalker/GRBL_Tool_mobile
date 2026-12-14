@@ -2,9 +2,9 @@
 
 C# / .NET for Android 原生激光雕刻控制工具。支持 USB OTG 连接 GRBL 1.1，独立前台执行、G-code 工作流、位图与 SVG 转换。
 
-## 0.8.2 作品导入与界面阴影
+## 0.9.0 测试版 13 自动同步与单次确认
 
-[APK 镜像直链](https://gh-proxy.com/https://github.com/DGHH-Skywalker/GRBL_Tool_mobile/releases/download/v0.8.2-demo/GRBL-Tool-Mobile-0.8.2.apk) · [下载校验](docs/DOWNLOADS.md) · [设计与实现](docs/SKETCH_UI.md)
+[APK 镜像直链](https://gh-proxy.com/https://github.com/DGHH-Skywalker/GRBL_Tool_mobile/releases/download/v0.9.0-rc13/GRBL-Tool-Mobile-0.9.0.apk) · [下载校验](docs/DOWNLOADS.md) · [设计与实现](docs/SKETCH_UI.md)
 
 加工首页预览支持单指拖动、双指缩放和一键适合屏幕。点击文件信息条打开当前作品的图像处理预览。图片来源支持系统图库和历史。系统文件选择器按实际内容识别支持的位图、SVG 与 G-code，支持错误后缀和无后缀的文件。首页卡片和底部导航显示完整阴影。加工确认显示实际路径和坐标范围。设备连接、图像处理和软件设置统一使用 HarmonyOS Sans SC 和卡片样式。
 
@@ -16,7 +16,7 @@ Android 10 及以上、ARM64 或 x86_64。安装后在“设备连接”中点�
 
 [相册与按钮修复](docs/adr/0011-photo-picker-and-stable-actions.md) · [全局开源复用审查](docs/OPEN_SOURCE_AUDIT.md) · [轮廓与交互设计](docs/adr/0010-opencv-fidelity-and-adaptive-layout.md) · [移动界面规范](docs/MOBILE_UI.md)。保留尺寸/像素上限、等比例缩小、底部导航和文件内容白名单。
 
-保留实际工作坐标预检、参数修改失效、人工就绪、字符流控、进度节流、缓存预览、任务期唤醒锁与通知暂停。完整演示复用 USB 会话、任务和历史链路。
+保留实际工作坐标预检、参数修改失效、每次启动独立确认、字符流控、进度节流、缓存预览、任务期唤醒锁与通知暂停。完整演示复用 USB 会话、任务和历史链路。
 
 ## 功能
 
@@ -35,9 +35,9 @@ Android 10 及以上、ARM64 或 x86_64。安装后在“设备连接”中点�
 ## 使用流程
 
 1. 设备页扫描并选择端口，授权连接。
-2. 等待状态，再点击“读取配置”。
+2. 设备空闲后自动读取配置。同步失败时检查提示，按需重新读取。
 3. 在设备“参数”分类集中设置工作区域、进给上限和 $30 功率范围。
-4. 在“定位”分类设置工件零点，等待新 WPos 后点击“确认就绪”。
+4. 在“定位”分类设置工件零点，等待工件坐标更新，应用自动恢复操作。
 5. 作品页导入文件；位图/SVG 填写参数后生成并保存。
 6. 查看路径，按需要先进行无光范围预跑。
 7. 加工页确认设备、坐标和现场条件后开始。
