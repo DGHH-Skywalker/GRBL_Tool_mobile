@@ -46,6 +46,7 @@ public sealed partial class MainActivity
     }
     private void ClosePanel()
     {
+        refreshConfirmation = null;
         var cancelled = panelCancelled; panelCancelled = null;
         if (OperatingSystem.IsAndroidVersionAtLeast(33) && panelBack is not null) OnBackInvokedDispatcher!.UnregisterOnBackInvokedCallback(panelBack);
         (panelBack as IDisposable)?.Dispose(); panelBack = null;
@@ -81,11 +82,11 @@ public sealed partial class MainActivity
         return completion.Task;
     }
 
-    private Task<bool> ConfirmProcessing(bool frame, LaserMobile.Domain.ProgramAnalysis analysis, string details)
+    private Task<bool> ConfirmProcessing(bool frame, LaserMobile.Domain.ProgramAnalysis analysis, string details, Func<bool> current)
     {
         var completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var screen = OpenPanel("操作确认", () => completion.TrySetResult(false), dialog: true);
-        var subtitle = Label(screen, frame ? "请预览范围并确认预跑" : "请预览效果并确认开始加工", 16, 2);
+        var subtitle = Label(screen, frame ? "请核对预跑范围与现场" : "请核对现场、工作原点与加工参数", 16, 2);
         subtitle.Gravity = GravityFlags.Center;
         Gap(screen, 8);
         var previewView = new SkiaSharp.Views.Android.SKCanvasView(this)
@@ -97,19 +98,14 @@ public sealed partial class MainActivity
         var info = Label(screen, details, 12, 12);
         info.SetTextColor(SecondaryText);
         info.SetPadding(Dp(4), Dp(6), Dp(4), 0);
-        var check = new CheckBox(this)
+        var action = AddDialogActions(screen, completion, frame ? "确认范围预跑" : "确认开始加工");
+        refreshConfirmation = () =>
         {
-            Text = "已检查现场、工作原点与加工参数",
-            ContentDescription = "已检查现场、工作原点与加工参数",
-            TextSize = 13, Typeface = UiFont
+            if (current()) return;
+            action.Enabled = false;
+            subtitle.Text = "设备或作品已变化，请返回重新预览";
+            refreshConfirmation = null;
         };
-        check.SetTextColor(TextColor);
-        check.SetMinHeight(Dp(46));
-        screen.AddView(check, new LinearLayout.LayoutParams(-1, -2));
-        var action = AddDialogActions(screen, completion, frame ? "范围预跑" : "开始加工");
-        action.ContentDescription = "确认";
-        action.Enabled = false;
-        check.CheckedChange += (_, _) => action.Enabled = check.Checked;
         return completion.Task;
     }
 
@@ -231,9 +227,9 @@ public sealed partial class MainActivity
     private void RefreshStatus()
     {
         var snapshot = CurrentSession()?.Snapshot; string mode = SimulationService.Current?.Session is not null ? "演示设备" : "USB";
-        string connection = snapshot is null ? "未连接 · 可体验完整演示" : $"{mode} · {(snapshot.Connection == "Connected" ? snapshot.Machine : "连接中断")} · {(snapshot.IsArmed ? "已就绪" : "待确认就绪")}";
-        string? failure = DeviceExecutionService.Current?.ConnectionError ?? SimulationService.Current?.ConnectionError;
-        SetLabel(status, notice ?? failure ?? connection);
+        string connection = snapshot is null ? "未连接 · 可体验完整演示" : $"{mode} · {snapshot.Readiness}";
+        string? failure = snapshot?.Error ?? DeviceExecutionService.Current?.ConnectionError ?? SimulationService.Current?.ConnectionError;
+        SetLabel(status, snapshot?.Connection == "Lost" ? "连接中断 · " + failure : notice ?? failure ?? connection);
         statusBar.Visibility = notice is not null || failure is not null ? ViewStates.Visible : ViewStates.Gone;
     }
 }

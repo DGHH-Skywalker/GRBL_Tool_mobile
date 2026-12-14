@@ -267,11 +267,11 @@ public sealed partial class MainActivity
             throw new InvalidOperationException("参数已更新，请在图像处理中重新生成任务");
         if (!draft.IsCurrent) await Prepare();
         var snapshot = CurrentSession()?.Snapshot;
-        if (snapshot is not { Connection: "Connected", Machine: "Idle", IsArmed: true })
+        if (snapshot?.CanArm != true)
         {
             ShowPage(DevicePage);
             deviceTabs(0);
-            ShowInfo("连接设备并确认就绪后即可加工");
+            ShowInfo(snapshot?.Readiness ?? "请连接设备");
             return;
         }
         await StartSelected(false);
@@ -328,7 +328,7 @@ public sealed partial class MainActivity
         Setting(page, "历史记录", "打开已保存的作品与执行详情", () => ShowPage(HistoryPage));
         Setting(page, "图像与加工参数", "算法、尺寸和生成参数", () => { ShowPage(ArtworkPage); artworkTabs(1); });
         Setting(page, "设备诊断", "USB、串口与控制器维护", () => { ShowPage(DevicePage); deviceTabs(3); });
-        Setting(page, "关于", "界面使用 HarmonyOS Sans SC", () => ShowPagedText("GRBL Tool Mobile 0.8.2",
+        Setting(page, "关于", "界面使用 HarmonyOS Sans SC", () => ShowPagedText("GRBL Tool Mobile 0.9.0",
             "界面使用 HarmonyOS Sans SC\n© 2021 Huawei Device Co., Ltd.\nGPL-3.0-or-later\nOpenCV / OpenCvSharp / Sdcb：Apache-2.0\nUSBSerialForAndroid / SkiaSharp / Svg.Skia：MIT\nClipper2：Boost-1.0\nCyotek：MIT"));
     }
 

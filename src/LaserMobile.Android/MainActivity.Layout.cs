@@ -213,15 +213,39 @@ public sealed partial class MainActivity
             return Task.CompletedTask;
         });
         var row = Row(p); Button(row, "扫描 USB", Scan); Button(row, "授权并连接", Connect);
-        row = Row(p); Button(row, "读取配置", () => Session().ReadConfiguration()); Button(row, "确认就绪", ArmDevice);
+        readConfig = Button(p, "重新读取配置", () => Session().ReadConfiguration());
         Button(p, "体验完整演示", StartDemo);
         row = Row(p); Button(row, "USB 设备诊断", ShowUsbInventory); Button(row, "断开连接", DisconnectDevice);
-        p = parts[1]; positionText = Label(p, "连接设备后显示工作坐标", 12, 2);
+        p = parts[1];
+        positionText = Label(p, "连接设备后显示工作坐标", 12, 3);
+        var steps = Row(p);
         jogStep = Number(p, "点动步长 mm（0.1–10）", "1", "jogStep");
-        row = Row(p); Button(row, "X−", () => Session().Jog(-1, 0, Value(jogStep), 300)); Button(row, "X+", () => Session().Jog(1, 0, Value(jogStep), 300));
-        row = Row(p); Button(row, "Y−", () => Session().Jog(0, -1, Value(jogStep), 300)); Button(row, "Y+", () => Session().Jog(0, 1, Value(jogStep), 300));
-        row = Row(p); Button(row, "设为工作零点", async () => { if (await Ask("工作零点", "将当前位置作为工件 X/Y 零点？")) await Session().SetOrigin(); }); Button(row, "取消点动", () => Session().CancelJog());
-        Button(p, "确认就绪", ArmDevice);
+        bool ValidStep() => double.TryParse(jogStep.Text, System.Globalization.NumberStyles.Float,
+            System.Globalization.CultureInfo.InvariantCulture, out var value) && value is >= .1 and <= 10;
+        if (!ValidStep()) jogStep.Text = "1";
+        var stepError = Label(p, "", 12, 1);
+        stepError.Visibility = ViewStates.Gone;
+        jogStep.TextChanged += (_, _) =>
+        {
+            stepError.Text = "请输入 0.1 至 10 mm";
+            stepError.Visibility = ValidStep() ? ViewStates.Gone : ViewStates.Visible;
+            UpdateActionAvailability();
+        };
+        foreach (var value in new[] { "0.1", "0.5", "1", "5", "10" })
+            Button(steps, value, () => { jogStep.Text = value; HideKeyboard(); return Task.CompletedTask; });
+        row = Row(p);
+        positioning.Add(Button(row, "X−", () => Session().Jog(-1, 0, Value(jogStep), 300)));
+        positioning.Add(Button(row, "X+", () => Session().Jog(1, 0, Value(jogStep), 300)));
+        row = Row(p);
+        positioning.Add(Button(row, "Y−", () => Session().Jog(0, -1, Value(jogStep), 300)));
+        positioning.Add(Button(row, "Y+", () => Session().Jog(0, 1, Value(jogStep), 300)));
+        row = Row(p);
+        positioning.Add(Button(row, "设为工作零点", async () =>
+        {
+            var session = Session();
+            if (await Ask("工作零点", "将当前位置作为工件 X/Y 零点？") && session == CurrentSession()) await session.SetOrigin();
+        }));
+        cancelJog = Button(row, "取消点动", () => Session().CancelJog());
         row = CompactRow(parts[2]); areaWidth = CompactNumber(row, "区域宽 mm", "工作区域宽度 mm", "40", "areaWidth"); areaHeight = CompactNumber(row, "区域高 mm", "工作区域高度 mm", "40", "areaHeight");
         row = CompactRow(parts[2]); maxFeed = CompactNumber(row, "进给上限", "进给上限 mm/min", "1200", "maxFeed"); maxPower = CompactNumber(row, "功率上限 S", "功率上限 S（设备 $30）", "1000", "maxPower");
         row = CompactRow(parts[2]); baud = CompactNumber(row, "波特率", "波特率", "115200", "baud");
@@ -236,12 +260,15 @@ public sealed partial class MainActivity
         row = Row(p); Button(row, "模拟报警", () => { Demo().InjectAlarm(); return Task.CompletedTask; }); Button(row, "模拟复位", () => { Demo().InjectReset(); return Task.CompletedTask; });
         row = Row(p); Button(row, "模拟断线", () => { Demo().InjectDisconnect(); return Task.CompletedTask; }); Button(row, "协议日志", () => { ShowPagedText("协议日志", string.Join('\n', Session().Log)); return Task.CompletedTask; });
         row = Row(p); Button(row, "导出日志", () => ExportDocument(22, "grbl-diagnostics.txt"));
-        Button(row, "关于", () => { ShowPagedText("GRBL Tool Mobile 0.8.2", "界面使用 HarmonyOS Sans SC\nGPL-3.0-or-later\nOpenCV / OpenCvSharp / Sdcb：Apache-2.0\nUSBSerialForAndroid / SkiaSharp / Svg.Skia：MIT\nClipper2：Boost-1.0\nCyotek 抖动：MIT\n源码 github.com/DGHH-Skywalker/GRBL_Tool_mobile"); return Task.CompletedTask; });
+        Button(row, "关于", () => { ShowPagedText("GRBL Tool Mobile 0.9.0", "界面使用 HarmonyOS Sans SC\nGPL-3.0-or-later\nOpenCV / OpenCvSharp / Sdcb：Apache-2.0\nUSBSerialForAndroid / SkiaSharp / Svg.Skia：MIT\nClipper2：Boost-1.0\nCyotek 抖动：MIT\n源码 github.com/DGHH-Skywalker/GRBL_Tool_mobile"); return Task.CompletedTask; });
     }
-    private async Task ArmDevice() { if (await Ask("设备就绪", "确认设备配置、工作原点与工作区域？")) await Session().Arm(true); }
     private async Task DisconnectDevice()
     {
-        if (await Ask("断开连接", "结束设备会话？活动任务将记为中断。")) { if (DeviceExecutionService.Current is { } service) await service.Disconnect(); SimulationService.Current?.Disconnect(); }
+        if (SessionMonitor.Active(CurrentSession()?.Snapshot.Execution?.State) &&
+            !await Ask("断开连接", "结束设备会话？活动任务将记为中断。")) return;
+        if (DeviceExecutionService.Current is { } service) await service.Disconnect();
+        SimulationService.Current?.Disconnect();
+        ClearNotice();
     }
     private void BuildArtwork()
     {

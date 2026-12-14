@@ -9,12 +9,20 @@ public sealed class UsbTransport : IByteTransport
     private readonly UsbSerialPort port;
     private readonly UsbDeviceConnection connection;
     private bool disposed;
+    public int PacketBytes { get; }
     public UsbTransport(UsbManager manager, UsbSerialPort port, int baud, UsbConnectionSettings? settings = null)
     {
         if (!manager.HasPermission(port.Driver.Device)) throw new UnauthorizedAccessException("USB 权限尚未授予");
         if (baud is < 1200 or > 2000000) throw new ArgumentOutOfRangeException(nameof(baud));
         settings ??= new UsbConnectionSettings(); settings.Validate();
         this.port = port;
+        var device = port.Driver.Device;
+        // One complete bulk packet per read avoids waiting for a short packet at exact packet boundaries.
+        var sizes = Enumerable.Range(0, device.InterfaceCount).Select(i => device.GetInterface(i)!)
+            .SelectMany(iface => Enumerable.Range(0, iface.EndpointCount).Select(i => iface.GetEndpoint(i)!))
+            .Where(endpoint => (int)endpoint.Direction == 0x80 && (int)endpoint.Type == 2)
+            .Select(endpoint => endpoint.MaxPacketSize).Distinct().ToArray();
+        PacketBytes = sizes.Length == 1 && sizes[0] is > 0 and <= 1024 ? sizes[0] : 1024;
         connection = manager.OpenDevice(port.Driver.Device) ?? throw new IOException("无法打开 USB 设备");
         bool opened = false;
         try
@@ -35,7 +43,7 @@ public sealed class UsbTransport : IByteTransport
     }
     public async IAsyncEnumerable<ReadOnlyMemory<byte>> ReadAsync([EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        var buffer = new byte[1024];
+        var buffer = new byte[PacketBytes];
         while (!cancellationToken.IsCancellationRequested && !disposed)
         {
             int count = await Task.Run(() => port.Read(buffer, 200), cancellationToken);

@@ -33,6 +33,9 @@ public sealed partial class MainActivity : Activity
     private ProgressBar jobProgress = null!;
     private Button importButton = null!, startButton = null!, frameButton = null!, pauseButton = null!, resumeButton = null!, cancelButton = null!;
     private TextView status = null!, details = null!, artwork = null!;
+    private readonly List<Button> positioning = [];
+    private Button cancelJog = null!, readConfig = null!;
+    private Action? refreshConfirmation;
     private EditText baud = null!, areaWidth = null!, areaHeight = null!, maxFeed = null!, maxPower = null!, artWidth = null!, spacing = null!, feed = null!, power = null!, gamma = null!, jogStep = null!;
     private CheckBox invert = null!;
     private Button ports = null!, algorithmButton = null!;
@@ -127,7 +130,7 @@ public sealed partial class MainActivity : Activity
         for (int i = 0; i < 100 && SimulationService.Current?.Session?.Snapshot.Machine != "Idle"; i++) await Task.Delay(50);
         var session = Session(); await session.ReadConfiguration();
         for (int i = 0; i < 100 && !session.Snapshot.CanArm; i++) await Task.Delay(50);
-        await session.Arm(true);
+        if (!session.Snapshot.CanArm) throw new InvalidOperationException(session.Snapshot.Readiness);
         areaWidth.Text = "40"; areaHeight.Text = "40"; maxFeed.Text = "1200"; maxPower.Text = "1000";
         var sample = new StringBuilder("G21 G90 G54 G17 G94\nM5\nG0 X5 Y5\nM4 S100\n");
         for (int i = 0; i < 96; i++) sample.Append(FormattableString.Invariant($"G1 X{(i % 2 == 0 ? 25 : 5)} Y{5 + i * .2:0.#} F600\n"));
@@ -191,12 +194,41 @@ public sealed partial class MainActivity : Activity
         var job = await Task.Run(() => library.Read(selectedId));
         var session = Session(); var snapshot = session.Snapshot;
         var origin = snapshot.WorkX is { } x && snapshot.WorkY is { } y ? new WorkPosition(x, y) : throw new InvalidOperationException("请先读取设备工作坐标");
-        var analysis = await Task.Run(() => GcodeProgram.Prepare(job.Content, limits, origin));
-        if (frame) { var framed = RasterCam.Frame(analysis, Math.Min(300, limits.MaxFeed), limits); job = await Task.Run(() => library.Commit("范围预跑", framed.Plan, limits, "M5 无光边界预跑")); }
-        var epoch = snapshot.ControllerEpoch;
-        if (!await ConfirmProcessing(frame, analysis, $"{(job.Name.Length > 36 ? job.Name[..36] + "…" : job.Name)}\n{analysis.Plan.Lines.Count} 行 · 预计 {TimeSpan.FromSeconds(analysis.EstimatedSeconds):hh\\:mm\\:ss}\n起点 WPos {origin.X:0.###}, {origin.Y:0.###}\n范围 X {analysis.MinX:0.##}–{analysis.MaxX:0.##} / Y {analysis.MinY:0.##}–{analysis.MaxY:0.##} mm\n工作区 {limits.Width:0.##} × {limits.Height:0.##} mm · S 上限 {limits.MaxPower:0.##}\n校验 {job.Hash[..12]}\n确认开始？")) return;
-        if (revision != draft.Revision || !draft.IsCurrent) throw new InvalidOperationException("输入已变化，请重新生成并确认任务");
-        await session.Start(job, limits, Guid.NewGuid(), epoch, true, origin);
+        if (!snapshot.CanArm) throw new InvalidOperationException(snapshot.Readiness);
+        var commandId = Guid.NewGuid();
+        session.LogEvent($"Preflight {commandId} frame={frame} origin={origin} limits={limits}");
+        ProgramAnalysis analysis;
+        try
+        {
+            analysis = await Task.Run(() => GcodeProgram.Prepare(job.Content, limits, origin));
+            if (frame)
+            {
+                var outline = RasterCam.Frame(analysis, Math.Min(300, limits.MaxFeed), limits);
+                var content = string.Join('\n', outline.Plan.Lines) + "\n";
+                analysis = GcodeProgram.Prepare(content, limits, origin);
+                job = new StoredJob(outline.Plan.Id, "范围预跑", outline.Plan.Sha256, content, DateTimeOffset.UtcNow)
+                    { Limits = limits, Parameters = "M5 无光边界预跑" };
+            }
+        }
+        catch (Exception ex)
+        {
+            session.LogEvent("Preflight failed: " + ex.Message);
+            throw;
+        }
+        if (analysis.EmitsLaser && !snapshot.LaserMode) throw new InvalidOperationException("请检查激光模式");
+        if (snapshot.MaxPower is null || snapshot.MaxPower < limits.MaxPower) throw new InvalidOperationException("请核对设备功率上限");
+        bool Current()
+        {
+            var latest = session.Snapshot;
+            return visible && !IsDestroyed && CurrentSession() == session && latest.CanArm &&
+                latest.ControlRevision == snapshot.ControlRevision && latest.ControllerEpoch == snapshot.ControllerEpoch &&
+                revision == draft.Revision && draft.IsCurrent && selected?.Id == selectedId;
+        }
+        if (!Current()) throw new InvalidOperationException("设备或作品已变化，请重新预览");
+        string summary = $"{job.Name}\n{snapshot.Firmware}\n起点 X {origin.X:0.###} · Y {origin.Y:0.###} mm\n运动 X {analysis.MinX:0.##}–{analysis.MaxX:0.##} · Y {analysis.MinY:0.##}–{analysis.MaxY:0.##} mm\n工作区 {limits.Width:0.##} × {limits.Height:0.##} mm\n进给上限 {limits.MaxFeed} · 功率上限 {limits.MaxPower}\n{analysis.Plan.Lines.Count} 行 · 预计 {TimeSpan.FromSeconds(analysis.EstimatedSeconds):hh\\:mm\\:ss}";
+        if (!await ConfirmProcessing(frame, analysis, summary, Current)) return;
+        if (!Current()) throw new InvalidOperationException("设备或作品已变化，请重新预览");
+        await session.Start(job, limits, commandId, snapshot.ControllerEpoch, true, origin, snapshot.ControlRevision);
     }
     private bool HasPreview => prepared is not null || sourceThumbnail is not null;
 
@@ -248,7 +280,13 @@ public sealed partial class MainActivity : Activity
     protected override void OnPause()
     {
         visible = false; handler.RemoveCallbacksAndMessages(null);
-        using var edit = preferences.Edit(); foreach (var input in savedInputs) edit!.PutString(input.Tag?.ToString() ?? "", input.Text); edit!.PutInt("generationMode", (int)generationMode); edit.PutInt("contourProfile", (int)contourProfile); edit.PutBoolean("showTravel", showTravel.Checked); edit.PutBoolean("automaticThreshold", automaticThreshold.Checked); edit.PutBoolean("invert", invert.Checked); edit.PutString("selectedJob", draft.IsCurrent ? selected?.Id.ToString() ?? "" : ""); edit.Apply(); base.OnPause();
+        if (refreshConfirmation is not null) ClosePanel();
+        using var edit = preferences.Edit(); foreach (var input in savedInputs)
+        {
+            if (input == jogStep && (!double.TryParse(input.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out var step) || step is not (>= .1 and <= 10))) continue;
+            edit!.PutString(input.Tag?.ToString() ?? "", input.Text);
+        }
+         edit!.PutInt("generationMode", (int)generationMode); edit.PutInt("contourProfile", (int)contourProfile); edit.PutBoolean("showTravel", showTravel.Checked); edit.PutBoolean("automaticThreshold", automaticThreshold.Checked); edit.PutBoolean("invert", invert.Checked); edit.PutString("selectedJob", draft.IsCurrent ? selected?.Id.ToString() ?? "" : ""); edit.Apply(); base.OnPause();
     }
     protected override void OnDestroy() { visible = false; handler.RemoveCallbacksAndMessages(null); ClosePanel(); conversion?.Cancel(); preview?.Dispose(); sourceThumbnail?.Dispose(); base.OnDestroy(); }
     private static void SetLabel(TextView view, string text) { if (view.Text != text) view.Text = text; }
@@ -256,7 +294,12 @@ public sealed partial class MainActivity : Activity
     {
         var snapshot = CurrentSession()?.Snapshot;
         var execution = snapshot?.Execution; bool active = SessionMonitor.Active(execution?.State);
-        bool ready = selected is not null && draft.IsCurrent && !converting && !importing && pendingImport is null && !active && snapshot is { Connection: "Connected", Machine: "Idle", IsArmed: true };
+        bool ready = selected is not null && draft.IsCurrent && !converting && !importing && pendingImport is null && !active && snapshot?.CanArm == true;
+        var stepValid = double.TryParse(jogStep.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out var step) && step is >= .1 and <= 10;
+        foreach (var button in positioning)
+            SetActionEnabled(button, !active && snapshot?.CanPosition == true && (stepValid || button == positioning[^1]));
+        SetActionEnabled(cancelJog, snapshot is { Connection: "Connected", Machine: "Jog" });
+        SetActionEnabled(readConfig, !active && snapshot is { Connection: "Connected", Machine: "Idle" or "Alarm" });
         SetActionEnabled(startButton, !active && !importing && pendingImport is null && (prepared is null || draft.IsCurrent));
         SetActionEnabled(frameButton, ready);
         SetActionEnabled(pauseButton, execution?.State is ExecutionState.Running or ExecutionState.Draining);
@@ -273,8 +316,13 @@ public sealed partial class MainActivity : Activity
         jobProgress.Progress = execution is { TotalLines: > 0 } ? execution.AcknowledgedLines * 1000 / execution.TotalLines : 0;
         RefreshProcess(snapshot, execution, SessionMonitor.Active(execution?.State));
         SetLabel(executionText, execution is null ? "等待开始" : $"{StateName(execution.State)} · 确认 {execution.AcknowledgedLines}/{execution.TotalLines} 行" + (execution.Error is null ? "" : "\n" + execution.Error));
-        if (snapshot is not null) SetLabel(details, $"{snapshot.Firmware}\n{snapshot.Position}\n$30={snapshot.MaxPower?.ToString() ?? "未知"} · {(snapshot.LaserMode ? "激光模式" : "普通模式")}");
-        SetLabel(positionText, snapshot?.Position ?? "连接设备后显示工作坐标");
+        refreshConfirmation?.Invoke();
+        var state = snapshot?.Readiness ?? "未连接";
+        var connected = snapshot?.Connection == "Connected";
+        SetLabel(details, connected
+            ? $"{snapshot!.Firmware}\n{state} · 功率上限 {snapshot.MaxPower?.ToString() ?? "待同步"}"
+            : state + " · 请连接 USB 或体验演示");
+        SetLabel(positionText, connected ? $"{snapshot!.Position}\n{state}" : state);
         generateButton.Text = converting ? "取消生成" : "生成任务"; generateButton.ContentDescription = generateButton.Text;
         if (previewHint is not null) previewHint.Visibility = prepared is null && sourceThumbnail is null ? ViewStates.Visible : ViewStates.Gone;
         handler.PostDelayed(Refresh, 250);

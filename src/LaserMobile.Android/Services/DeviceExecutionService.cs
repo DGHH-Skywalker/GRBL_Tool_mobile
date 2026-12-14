@@ -19,6 +19,20 @@ public sealed class DeviceExecutionService : Service
     private SessionMonitor? monitor;
     private ExecutionStore store = null!;
     private bool destroyed;
+    private int connectedDeviceId = -1;
+    private BroadcastReceiver? detachReceiver;
+
+    private sealed class DetachReceiver(DeviceExecutionService owner) : BroadcastReceiver
+    {
+        public override void OnReceive(Context? context, Intent? intent)
+        {
+#pragma warning disable CA1422
+            if (intent?.GetParcelableExtra(UsbManager.ExtraDevice) is UsbDevice device &&
+                device.DeviceId == owner.connectedDeviceId && owner.Session is { } active)
+                _ = active.DeviceDetached();
+#pragma warning restore CA1422
+        }
+    }
     private static DeviceExecutionService? instance;
     public static DeviceExecutionService? Current => Volatile.Read(ref instance);
     public DeviceSession? Session => Volatile.Read(ref session);
@@ -27,6 +41,11 @@ public sealed class DeviceExecutionService : Service
     public override void OnCreate()
     {
         base.OnCreate(); store = new ExecutionStore(Path.Combine(FilesDir!.AbsolutePath, "executions.sqlite")); store.RecoverInterrupted();
+        detachReceiver = new DetachReceiver(this);
+        var filter = new IntentFilter(UsbManager.ActionUsbDeviceDetached);
+        if (OperatingSystem.IsAndroidVersionAtLeast(33))
+            RegisterReceiver(detachReceiver, filter, ReceiverFlags.NotExported);
+        else RegisterReceiver(detachReceiver, filter);
         Volatile.Write(ref instance, this);
         monitor = new SessionMonitor(this, () => Session, "device", 2, false);
     }
@@ -58,7 +77,11 @@ public sealed class DeviceExecutionService : Service
             if (expectedDriver is not null && row.DriverName != expectedDriver) throw new IOException("USB 驱动映射已变化，请重新扫描并选择端口");
             var selectedPort = row.Ports.SingleOrDefault(p => p.PortNumber == portIndex) ?? throw new IOException("串口索引无效");
             var transport = new UsbTransport(manager, selectedPort, baud, settings);
-            session = new DeviceSession(transport, store); session.Run(); ConnectionError = null;
+            connectedDeviceId = deviceId;
+            session = new DeviceSession(transport, store);
+            session.LogEvent($"USB {row.DriverName} VID={row.Device.VendorId:X4} PID={row.Device.ProductId:X4} baud={baud} DTR={settings.Dtr} RTS={settings.Rts} read={transport.PacketBytes}");
+            session.Run(configureOnConnect: true);
+            ConnectionError = null;
 
         }
         catch (Exception e) { ConnectionError = e.Message; }
@@ -79,6 +102,7 @@ public sealed class DeviceExecutionService : Service
     }
     public override void OnDestroy()
     {
+        if (detachReceiver is not null) UnregisterReceiver(detachReceiver);
         destroyed = true; Volatile.Write(ref instance, null); monitor?.Dispose();
         _ = Disconnect(); base.OnDestroy();
     }

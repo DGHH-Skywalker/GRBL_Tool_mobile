@@ -14,6 +14,9 @@ public sealed record ProgramAnalysis(JobPlan Plan, IReadOnlyList<ToolSegment> Se
 public sealed record WorkPosition(double X, double Y);
 public sealed record SessionSnapshot(Guid SessionId, long ControllerEpoch, string Connection, string Firmware, string Machine, string Position, bool LaserMode, double? MaxPower, ExecutionSnapshot? Execution, string? Error, long Sequence)
 {
+    public long ControlRevision { get; init; }
+    public bool CanPosition { get; init; }
+    public string Readiness { get; init; } = "等待控制器状态";
     public bool IsArmed { get; init; }
     public bool CanArm { get; init; }
     public double? WorkX { get; init; }

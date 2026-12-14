@@ -95,14 +95,14 @@ public sealed partial class MainActivity
         if (pendingExportFile is not null || pendingImport is not null || importing) throw new InvalidOperationException("请先完成或取消当前文件选择");
         // Capture the clicked job/log now; returning from the system UI must not export a different selection.
         var job = requestCode == 21 ? selected ?? throw new InvalidOperationException("请先选择任务") : null;
-        var snapshot = CurrentSession()?.Snapshot; var log = CurrentSession()?.Log ?? [];
+        var diagnostics = job is null ? CurrentSession()?.Diagnostics() : null;
         string file = Path.Combine(CacheDir!.AbsolutePath, "export-" + Guid.NewGuid().ToString("N") + ".txt");
         pendingExportFile = file; pendingExportName = name; pendingExportRequest = NextPickerRequest(); exportBusy = true;
         try
         {
             await Task.Run(async () =>
             {
-                string content = job is not null ? library.Read(job.Id).Content : "GRBL Tool Mobile 0.8.2\n" + (snapshot?.ToString() ?? "Disconnected") + "\n" + string.Join('\n', log);
+                string content = job is not null ? library.Read(job.Id).Content : "GRBL Tool Mobile 0.9.0\n" + (diagnostics ?? "Disconnected");
                 await File.WriteAllTextAsync(file, content, new UTF8Encoding(false));
             });
             if (IsDestroyed) { ClearPendingExport(); return; }

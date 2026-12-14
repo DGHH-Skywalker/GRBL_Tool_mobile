@@ -54,6 +54,51 @@ public sealed class SessionWorkflowTests
         }
         finally { Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); Directory.Delete(dir, true); }
     }
+    [Fact]
+    public async Task AutoSyncRejectsOldConfirmationAndClearsPositionOnWriteFailure()
+    {
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            var controller = new Controller();
+            var store = new ExecutionStore(Path.Combine(root.FullName, "runs.sqlite"));
+            await using var session = new DeviceSession(controller, store);
+            session.Run(configureOnConnect: true);
+            await SessionTestReadiness.ConfiguredIdle(session);
+            var ready = session.Snapshot;
+            Assert.False(ready.IsArmed);
+            var job = new JobLibrary(Path.Combine(root.FullName, "jobs")).Commit("demo", DryRunJob.Parse(SimulationSession.Sample));
+            var limits = new JobLimits(40, 40, 1200, 1000);
+            await session.Jog(1, 0, 1, 300);
+            await SessionTestReadiness.ConfiguredIdle(session);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => session.Start(job, limits,
+                Guid.NewGuid(), ready.ControllerEpoch, true, new(0, 0), ready.ControlRevision));
+            Assert.Empty(store.History());
+            controller.FailQuery = true;
+            await Wait(() => session.Snapshot.Connection == "Lost");
+            Assert.Null(session.Snapshot.WorkX);
+            Assert.False(session.Snapshot.CanArm);
+            Assert.Contains("USB 写入失败 ?", session.Diagnostics());
+        }
+        finally { Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); root.Delete(true); }
+    }
+
+    [Theory]
+    [InlineData(31)]
+    [InlineData(32)]
+    [InlineData(33)]
+    [InlineData(63)]
+    [InlineData(64)]
+    [InlineData(65)]
+    public void SplitPositionAndOffsetFrames(int split)
+    {
+        var bytes = "<Idle|MPos:-9.441,16.153,0.000|FS:0,0|WCO:-18.438,3.156,0.000>\r\nok\r\n"u8.ToArray();
+        var framer = new ResponseFramer();
+        var messages = framer.Feed(bytes.AsSpan(0, split)).Concat(framer.Feed(bytes.AsSpan(split))).ToArray();
+        Assert.Equal("-18.438,3.156,0.000", Assert.IsType<Status>(messages[0]).Fields["WCO"]);
+        Assert.IsType<Acknowledgement>(messages[1]);
+    }
+
     [Fact] public void PresetParsingIsVersionedAndBounded()
     {
         var p=LaserMobile.Extensions.Abstractions.DevicePreset.Parse("""{"schemaVersion":1,"id":"custom","displayName":"Manual","firmwareFamily":"grbl1.1","width":40,"height":40,"maxFeed":1200,"maxPower":1000}""");
@@ -66,11 +111,13 @@ public sealed class SessionWorkflowTests
     {
         private readonly Channel<byte[]> channel=Channel.CreateUnbounded<byte[]>();
         public System.Collections.Concurrent.ConcurrentBag<string> Writes {get;}=[];
+        public volatile bool FailQuery;
         public bool SuppressStatus { get; set; }
         public void EmitIdle() => channel.Writer.TryWrite("<Idle|WPos:0,0,0>\n"u8.ToArray());
         public ValueTask WriteAsync(ReadOnlyMemory<byte> bytes,CancellationToken token)
         {
             var line=Encoding.ASCII.GetString(bytes.Span);Writes.Add(line);
+            if (line == "?" && FailQuery) throw new IOException("USB write failed");
             if (line == "?" && SuppressStatus) return ValueTask.CompletedTask;
             string response=line switch
             {

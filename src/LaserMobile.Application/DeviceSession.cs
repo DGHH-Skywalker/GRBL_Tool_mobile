@@ -17,6 +17,11 @@ public sealed class DeviceSession : IAsyncDisposable
     private readonly Guid id = Guid.NewGuid();
     private readonly long started = Stopwatch.GetTimestamp();
     private readonly Queue<string> management = new();
+    private readonly Queue<string> trace = new();
+    private readonly Queue<string> events = new();
+    private DateTimeOffset? querySent;
+    private bool autoConfigure;
+    private double reportScale = 1;
     private readonly Queue<string> logs = new();
     private Task reader = Task.CompletedTask, ticker = Task.CompletedTask;
     private JobSender? sender;
@@ -40,14 +45,37 @@ public sealed class DeviceSession : IAsyncDisposable
     public DeviceSession(IByteTransport transport, ExecutionStore store)
     {
         this.transport = transport; this.store = store;
+        framer.LineReceived += line => Trace("RX " + line, !line.StartsWith('<'));
         snapshot = new(id, 0, connection, firmware, machine, position, false, null, null, null, 0);
     }
-    public void Run()
+    public void Run(bool configureOnConnect = false)
     {
         if (running) throw new InvalidOperationException("会话已启动");
+        autoConfigure = configureOnConnect;
         running = true; reader = Task.Run(ReadLoop); ticker = Task.Run(TickLoop);
     }
     private void AddLog(string s) { lock (logs) { logs.Enqueue(s); while (logs.Count > 300) logs.Dequeue(); } }
+    private void Trace(string message, bool important = false)
+    {
+        var record = $"+{Now.ToUnixTimeMilliseconds()}ms #{sequence} {message}";
+        lock (logs)
+        {
+            trace.Enqueue(record);
+            while (trace.Count > 600) trace.Dequeue();
+            if (!important) return;
+            events.Enqueue(record);
+            while (events.Count > 120) events.Dequeue();
+        }
+    }
+
+    public void LogEvent(string message) => Trace(message, true);
+
+    public string Diagnostics()
+    {
+        lock (logs)
+            return $"{Snapshot}\n[events]\n{string.Join('\n', events)}\n[wire]\n{string.Join('\n', trace)}";
+    }
+
     private async Task ReadLoop()
     {
         try
@@ -57,9 +85,15 @@ public sealed class DeviceSession : IAsyncDisposable
                 await gate.WaitAsync(stop.Token);
                 try
                 {
+                    Trace($"RX bytes={bytes.Length} {Convert.ToHexString(bytes.Span)}");
                     foreach (var response in framer.Feed(bytes.Span))
                     {
                         AddLog("< " + response);
+                        if (response is Message fragment && fragment.Text.EndsWith('>'))
+                        {
+                            Trace("Malformed status tail", true);
+                            wpos = null;
+                        }
                         if (response is Welcome welcome)
                         {
                             InvalidateConfiguration(); needsReset = false; machine = "Unknown"; lastStatus = DateTimeOffset.MinValue;
@@ -74,6 +108,16 @@ public sealed class DeviceSession : IAsyncDisposable
                                 if (parts.Length == 3 && int.TryParse(parts[2], out var capacity) && capacity is >= 80 and <= 4096) receiveBufferBytes = capacity;
                             }
                             if (message.Text.StartsWith("[VER:1.1", StringComparison.Ordinal)) firmware = "Grbl 1.1 " + message.Text;
+                            if (message.Text.StartsWith("$13=", StringComparison.Ordinal))
+                            {
+                                var scale = message.Text switch { "$13=0" => 1.0, "$13=1" => 25.4, _ => double.NaN };
+                                if (scale != reportScale)
+                                {
+                                    reportScale = scale;
+                                    mpos = wco = wpos = null;
+                                    controlRevision++;
+                                }
+                            }
                             if (message.Text.StartsWith("$30=", StringComparison.Ordinal) && double.TryParse(message.Text.AsSpan(4), CultureInfo.InvariantCulture, out var p)) maxPower = double.IsFinite(p) && p > 0 ? p : null;
                             if (message.Text.StartsWith("$32=", StringComparison.Ordinal)) laserMode = message.Text[4..] == "1";
                             if (message.Text.StartsWith("$22=", StringComparison.Ordinal)) homing = message.Text[4..] == "1";
@@ -85,6 +129,8 @@ public sealed class DeviceSession : IAsyncDisposable
                         }
                         if (response is Status status)
                         {
+                            querySent = null;
+                            if (machine == "Idle" && status.State != "Idle") controlRevision++;
                             machine = status.State; lastStatus = Now;
                             if (machine.StartsWith("Alarm", StringComparison.Ordinal) || machine.StartsWith("Door", StringComparison.Ordinal)) InvalidateConfiguration();
                             double[]? Coordinates(string key)
@@ -92,11 +138,25 @@ public sealed class DeviceSession : IAsyncDisposable
                                 if (!status.Fields.TryGetValue(key, out var text)) return null;
                                 var parts = text.Split(','); if (parts.Length < 2) return null;
                                 if (!double.TryParse(parts[0], CultureInfo.InvariantCulture, out var x) || !double.TryParse(parts[1], CultureInfo.InvariantCulture, out var y) || !double.IsFinite(x) || !double.IsFinite(y)) return null;
-                                return [x, y];
+                                if (!double.IsFinite(reportScale)) return null;
+                                return [x * reportScale, y * reportScale];
                             }
-                            mpos = Coordinates("MPos") ?? mpos; wco = Coordinates("WCO") ?? wco;
-                            wpos = Coordinates("WPos") ?? (mpos is not null && wco is not null ? [mpos[0] - wco[0], mpos[1] - wco[1]] : null);
-                            position = string.Join(" · ", status.Fields.Where(x => x.Key is "MPos" or "WPos" or "WCO").Select(x => x.Key + ":" + x.Value));
+                            var previous = wpos;
+                            mpos = Coordinates("MPos");
+                            if (status.Fields.ContainsKey("WCO"))
+                            {
+                                var offset = Coordinates("WCO");
+                                if (offset is null || wco is null || !offset.SequenceEqual(wco)) controlRevision++;
+                                wco = offset;
+                            }
+                            wpos = Coordinates("WPos");
+                            if (wpos is null && mpos is not null && wco is not null)
+                                wpos = [mpos[0] - wco[0], mpos[1] - wco[1]];
+                            if (previous is not null && (wpos is null || !previous.SequenceEqual(wpos))) controlRevision++;
+                            static string Pair(double[]? xy) => xy is null ? "待同步" : FormattableString.Invariant($"X {xy[0]:0.###}  Y {xy[1]:0.###}");
+                            position = $"工件 {Pair(wpos)}\n机器 {Pair(mpos)} · mm";
+                            if (autoConfigure && machine == "Idle" && pending is null && !needsReset)
+                                await BeginConfiguration();
                         }
                         if (pending is not null && response is Acknowledgement or CommandError)
                         {
@@ -138,7 +198,12 @@ public sealed class DeviceSession : IAsyncDisposable
                         if (sender.State == ExecutionState.Cancelling && Now >= cancelDeadline) sender.TransportLost();
                         sender.Tick(Now); await FlushSender();
                     }
-                    else await Write("?");
+                    else if (querySent is null || Now - querySent.Value >= TimeSpan.FromMilliseconds(600))
+                    {
+                        if (querySent is not null) Trace("Status query timeout", true);
+                        await Write("?");
+                        querySent = Now;
+                    }
                     Publish();
                 }
                 finally { gate.Release(); }
@@ -157,8 +222,15 @@ public sealed class DeviceSession : IAsyncDisposable
     {
         RequireIdle(true);
         if (needsReset) throw new InvalidOperationException("请先人工复位控制器，清除故障队列");
-        InvalidateConfiguration(); configurationRequested = true; maxPower = null; laserMode = false; standardFrame = false; management.Enqueue("$I"); management.Enqueue("$$"); management.Enqueue("$G"); await SendManagement();
+        await BeginConfiguration();
     });
+    private async Task BeginConfiguration()
+    {
+        autoConfigure = false;
+        error = null;
+        InvalidateConfiguration(); configurationRequested = true; maxPower = null; laserMode = false; standardFrame = false; management.Enqueue("$I"); management.Enqueue("$$"); management.Enqueue("$G"); await SendManagement();
+        Publish();
+    }
     public Task SelectStandardFrame() => UnderGate(async () =>
     {
         RequireIdle(); armed = false; controlRevision++; standardFrame = false; wpos = wco = null;
@@ -167,7 +239,7 @@ public sealed class DeviceSession : IAsyncDisposable
     public Task CancelJog() => UnderGate(async () =>
     {
         if (machine != "Jog" || sender is { IsTerminal: false }) throw new InvalidOperationException("当前没有可取消的点动");
-        await transport.WriteAsync(new byte[] { 0x85 }, stop.Token); AddLog("> [JOG CANCEL]");
+        await WriteBytes(new byte[] { 0x85 }, "[JOG CANCEL]");
     });
     public bool HomingEnabled => homing;
     public Task Home(bool hardwareConfirmed) => UnderGate(async () =>
@@ -216,7 +288,7 @@ public sealed class DeviceSession : IAsyncDisposable
             throw new InvalidOperationException("请读取配置，等待最新坐标后确认就绪");
         armed = true; controlRevision++; error = null; Publish(); return Task.CompletedTask;
     });
-    public async Task Start(StoredJob job, JobLimits limits, Guid commandId, long expectedEpoch, bool operatorConfirmed, WorkPosition? expectedPosition = null)
+    public async Task Start(StoredJob job, JobLimits limits, Guid commandId, long expectedEpoch, bool operatorConfirmed, WorkPosition? expectedPosition = null, long? confirmedRevision = null)
     {
         var fingerprint = FormattableString.Invariant($"{job.Id}:{job.Hash}:{limits.Width}:{limits.Height}:{limits.MaxFeed}:{limits.MaxPower}");
         WorkPosition origin = null!; long revision = 0; int? window = null; bool duplicate = false;
@@ -225,7 +297,9 @@ public sealed class DeviceSession : IAsyncDisposable
             duplicate = store.IsDuplicateStart(commandId, fingerprint);
             if (duplicate) return Task.CompletedTask;
             RequireIdle();
-            if (!operatorConfirmed || epoch != expectedEpoch || !armed) throw new InvalidOperationException("请读取配置并人工确认设备就绪");
+            if (!operatorConfirmed || epoch != expectedEpoch || !Snapshot.CanArm ||
+                (confirmedRevision.HasValue ? confirmedRevision != controlRevision || expectedPosition is null : !armed))
+                throw new InvalidOperationException("设备或坐标已变化，请重新预览");
             if (!firmware.StartsWith("Grbl 1.1", StringComparison.Ordinal) || maxPower is null || maxPower < limits.MaxPower) throw new InvalidOperationException("请读取 GRBL 1.1 配置并匹配 $30 功率范围");
             if (wpos is null) throw new InvalidOperationException("需要有效的 WPos 工作坐标");
             if (expectedPosition is not null && (Math.Abs(wpos[0] - expectedPosition.X) > .00001 || Math.Abs(wpos[1] - expectedPosition.Y) > .00001))
@@ -246,11 +320,13 @@ public sealed class DeviceSession : IAsyncDisposable
         {
             if (store.IsDuplicateStart(commandId, fingerprint)) return;
             RequireIdle();
-            if (epoch != expectedEpoch || revision != controlRevision || !armed || !standardFrame || wpos is null || Math.Abs(wpos[0] - origin.X) > .00001 || Math.Abs(wpos[1] - origin.Y) > .00001)
+            if (epoch != expectedEpoch || revision != controlRevision || !Snapshot.CanArm || !standardFrame || wpos is null || Math.Abs(wpos[0] - origin.X) > .00001 || Math.Abs(wpos[1] - origin.Y) > .00001)
                 throw new InvalidOperationException("准备期间设备位置或配置已变化，请重新确认");
             if (prepared.analysis.EmitsLaser && !laserMode) throw new InvalidOperationException("激光加工需要设备 $32=1");
             prepared.candidate.Start(Now, true);
             store.RecordStart(commandId, fingerprint, prepared.candidate.Snapshot, job with { Parameters = job.Parameters + FormattableString.Invariant($" · WPos {origin.X:0.###},{origin.Y:0.###} · 区域 {limits.Width}×{limits.Height} · {firmware}") });
+            armed = false;
+            controlRevision++;
             sender = prepared.candidate; error = null;
             await FlushSender(); Publish();
         });
@@ -272,7 +348,17 @@ public sealed class DeviceSession : IAsyncDisposable
     private async Task UnderGate(Func<Task> operation)
     {
         await gate.WaitAsync(stop.Token);
-        try { await operation(); }
+        try
+        {
+            if (connection != "Connected") throw new InvalidOperationException("连接已中断，请重新连接");
+            await operation();
+            Publish();
+        }
+        catch (Exception ex)
+        {
+            Trace("Operation failed: " + ex.Message, true);
+            throw;
+        }
         finally { gate.Release(); }
     }
     private async Task FlushSender()
@@ -290,31 +376,87 @@ public sealed class DeviceSession : IAsyncDisposable
         { store.Save(value); savedExecution = signature; lastProgressSave = Now; }
         savedState = value.State;
     }
-    private async Task Write(string text)
-    { await transport.WriteAsync(Encoding.ASCII.GetBytes(text), stop.Token); AddLog("> " + text.Replace("\u0018", "[RESET]").Trim()); }
+    private Task Write(string text) => WriteBytes(Encoding.ASCII.GetBytes(text), text.Replace("\u0018", "[RESET]").Trim());
+
+    private async Task WriteBytes(byte[] bytes, string label)
+    {
+        var start = Now;
+        var command = sender is { IsTerminal: false } && bytes.Length > 1 ? "[job line]" : label;
+        Trace($"TX {command} bytes={bytes.Length}", command != "?" && command != "[job line]");
+        try
+        {
+            await transport.WriteAsync(bytes, stop.Token);
+            AddLog("> " + label);
+            Trace($"TX ok {(Now - start).TotalMilliseconds:0}ms");
+        }
+        catch (Exception ex) when (!stop.IsCancellationRequested)
+        {
+            var reason = $"USB 写入失败 {command} · {(Now - start).TotalMilliseconds:0}ms · {ex.Message}";
+            await FailLocked(reason);
+            throw new IOException(reason, ex);
+        }
+    }
+
+    private string Readiness()
+    {
+        if (connection != "Connected") return "连接中断";
+        if (needsReset) return "需要复位";
+        if (machine == "Unknown") return "等待设备状态";
+        if (Now - lastStatus > TimeSpan.FromSeconds(2)) return "设备状态已过期";
+        if (machine != "Idle") return machine == "Jog" ? "正在移动" : machine;
+        if (pending is not null) return pending switch
+        {
+            "$I" => "读取固件", "$$" => "读取参数", "$G" => "读取工作模式", _ => "等待命令应答"
+        };
+        if (sender is { IsTerminal: false }) return "任务进行中";
+        if (lastStatus <= lastManagementReply) return "等待最新坐标";
+        if (!configurationRequested) return "等待读取配置";
+        if (!standardFrame) return "请核对工作模式";
+        if (!configurationComplete) return "固件或功率配置不完整";
+        if (wpos is null) return "等待工作坐标或偏移量";
+        return "可预检";
+    }
+
     private void Publish()
     {
-        Volatile.Write(ref snapshot, new(id, epoch, connection, firmware, machine, position, laserMode, maxPower, sender?.Snapshot, error, ++sequence)
-        { IsArmed = armed, CanArm = connection == "Connected" && machine == "Idle" && Now - lastStatus <= TimeSpan.FromSeconds(2)
+        var fresh = connection == "Connected" && Now - lastStatus <= TimeSpan.FromSeconds(2);
+        bool located = fresh && lastStatus > lastManagementReply && pending is null && management.Count == 0;
+        Volatile.Write(ref snapshot, new(id, epoch, connection, firmware, fresh ? machine : "Unknown", located ? position : "坐标待同步", laserMode, maxPower, sender?.Snapshot, error, ++sequence)
+        { ControlRevision = controlRevision, Readiness = Readiness(),
+            CanPosition = located && !needsReset && machine == "Idle" && sender is not { IsTerminal: false } && (mpos is not null || wpos is not null),
+            IsArmed = armed && fresh, CanArm = !needsReset && connection == "Connected" && machine == "Idle" && Now - lastStatus <= TimeSpan.FromSeconds(2)
             && lastStatus > lastManagementReply && pending is null && management.Count == 0 && sender is not { IsTerminal: false }
             && configurationComplete && standardFrame && wpos is not null && lastStatus >= configurationCompletedAt,
-            WorkX = wpos?[0], WorkY = wpos?[1], ReceiveBufferBytes = receiveBufferBytes });
+            WorkX = located ? wpos?[0] : null, WorkY = located ? wpos?[1] : null, ReceiveBufferBytes = receiveBufferBytes });
     }
+    public Task DeviceDetached() => Fail("USB 设备已移除");
+
     private async Task Fail(string reason)
     {
         await gate.WaitAsync();
-        try
-        {
-            InvalidateConfiguration(); error = reason; connection = "Lost"; sender?.TransportLost(); management.Clear(); pending = null;
-            if (sender is not null)
-            {
-                store.Save(sender.Snapshot);
-                foreach (var write in sender.DrainWrites()) { try { await transport.WriteAsync(Encoding.ASCII.GetBytes(write), CancellationToken.None); } catch (Exception) { } }
-            }
-            stop.Cancel(); Publish();
-        }
+        try { await FailLocked(reason); }
         finally { gate.Release(); }
     }
+
+    private async Task FailLocked(string reason)
+    {
+        if (connection != "Connected" || stop.IsCancellationRequested) return;
+        Trace(reason, true);
+        InvalidateConfiguration();
+        error = reason;
+        connection = "Lost";
+        sender?.TransportLost();
+        management.Clear();
+        pending = null;
+        stop.Cancel();
+        Publish();
+        try
+        {
+            if (sender is not null) store.Save(sender.Snapshot);
+        }
+        finally { await transport.DisposeAsync(); }
+    }
+
     public async ValueTask DisposeAsync()
     {
         if (disposed) return; disposed = true;

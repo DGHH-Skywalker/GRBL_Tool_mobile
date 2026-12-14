@@ -35,6 +35,7 @@ public static class ResponseParser
 
 public sealed class ResponseFramer(int maxLineBytes = 1024)
 {
+    public event Action<string>? LineReceived;
     private readonly List<byte> buffer = [];
     public IReadOnlyList<GrblResponse> Feed(ReadOnlySpan<byte> bytes)
     {
@@ -45,7 +46,9 @@ public sealed class ResponseFramer(int maxLineBytes = 1024)
             {
                 if (buffer.Count > 0)
                 {
-                    responses.Add(ResponseParser.Parse(Encoding.ASCII.GetString(buffer.ToArray())));
+                    var line = Encoding.ASCII.GetString(buffer.ToArray());
+                    LineReceived?.Invoke(line);
+                    responses.Add(ResponseParser.Parse(line));
                     buffer.Clear();
                 }
             }
