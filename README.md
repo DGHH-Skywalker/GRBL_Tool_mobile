@@ -2,9 +2,9 @@
 
 C# / .NET for Android 原生激光雕刻控制工具。支持 USB OTG 连接 GRBL 1.1，独立前台执行、G-code 工作流、位图与 SVG 转换。
 
-## 0.9.0 测试版 13 自动同步与单次确认
+## 0.9.1 测试版 14 定位同步与 LaserGRBL 光栅分段
 
-[APK 镜像直链](https://gh-proxy.com/https://github.com/DGHH-Skywalker/GRBL_Tool_mobile/releases/download/v0.9.0-rc13/GRBL-Tool-Mobile-0.9.0.apk) · [下载校验](docs/DOWNLOADS.md) · [设计与实现](docs/SKETCH_UI.md)
+[APK 镜像直链](https://gh-proxy.com/https://github.com/DGHH-Skywalker/GRBL_Tool_mobile/releases/download/v0.9.1-rc14/GRBL-Tool-Mobile-0.9.1.apk) · [下载校验](docs/DOWNLOADS.md) · [设计与实现](docs/SKETCH_UI.md)
 
 加工首页预览支持单指拖动、双指缩放和一键适合屏幕。点击文件信息条打开当前作品的图像处理预览。图片来源支持系统图库和历史。系统文件选择器按实际内容识别支持的位图、SVG 与 G-code，支持错误后缀和无后缀的文件。首页卡片和底部导航显示完整阴影。加工确认显示实际路径和坐标范围。设备连接、图像处理和软件设置统一使用 HarmonyOS Sans SC 和卡片样式。
 
