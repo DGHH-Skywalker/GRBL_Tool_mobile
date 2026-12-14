@@ -79,7 +79,7 @@ public sealed class DeviceExecutionService : Service
             var transport = new UsbTransport(manager, selectedPort, baud, settings);
             connectedDeviceId = deviceId;
             session = new DeviceSession(transport, store);
-            session.LogEvent($"USB {row.DriverName} VID={row.Device.VendorId:X4} PID={row.Device.ProductId:X4} baud={baud} DTR={settings.Dtr} RTS={settings.Rts} read={transport.PacketBytes}");
+            session.LogEvent($"USB {row.DriverName} VID={row.Device.VendorId:X4} PID={row.Device.ProductId:X4} baud={baud} DTR={settings.Dtr} RTS={settings.Rts} strategy={settings.ReadStrategy} read={transport.PacketBytes}");
             session.Run(configureOnConnect: true);
             ConnectionError = null;
 

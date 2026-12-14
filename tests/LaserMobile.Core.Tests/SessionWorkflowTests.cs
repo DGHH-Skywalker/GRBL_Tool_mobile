@@ -83,6 +83,42 @@ public sealed class SessionWorkflowTests
         finally { Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); root.Delete(true); }
     }
 
+    [Fact]
+    public async Task ResetResynchronizesReadOnlyWithoutReplayingJog()
+    {
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            var controller = new Controller();
+            var store = new ExecutionStore(Path.Combine(root.FullName, "runs.sqlite"));
+            await using var session = new DeviceSession(controller, store);
+            session.LogEvent("USB initial connection");
+            session.Run(configureOnConnect: true);
+            await SessionTestReadiness.ConfiguredIdle(session);
+            await session.Jog(1, 0, 1, 300);
+            await Wait(() => session.PositionStatus.Contains("坐标已同步", StringComparison.Ordinal));
+            Assert.Contains("点动 #1", session.PositionStatus);
+            var first = session.Snapshot;
+            controller.EmitStatus("Grbl 1.1h ['$' for help]");
+            await Wait(() => session.Snapshot.ControllerEpoch > first.ControllerEpoch && session.Snapshot.CanArm);
+            Assert.Equal(2, controller.Writes.Count(line => line == "$I\n"));
+            Assert.Single(controller.Writes, line => line.StartsWith("$J=", StringComparison.Ordinal));
+            Assert.False(session.Snapshot.IsArmed);
+            Assert.Empty(store.History());
+
+            for (var i = 0; i <= 500; i++) session.LogEvent($"UI action-{i:D3}");
+            var log = session.Diagnostics();
+            Assert.DoesNotContain("UI action-000", log);
+            Assert.Contains("UI action-001", log);
+            Assert.Contains("UI action-500", log);
+            Assert.Contains("USB initial connection", log);
+            Assert.Contains("WPos=0,0", log);
+            foreach (var section in new[] { "Startup", "Session", "Actions", "Protocol", "Execution", "Errors" })
+                Assert.Contains($"[{section}]", log);
+        }
+        finally { Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); root.Delete(true); }
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

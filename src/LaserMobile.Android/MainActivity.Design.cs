@@ -328,7 +328,7 @@ public sealed partial class MainActivity
         Setting(page, "历史记录", "打开已保存的作品与执行详情", () => ShowPage(HistoryPage));
         Setting(page, "图像与加工参数", "算法、尺寸和生成参数", () => { ShowPage(ArtworkPage); artworkTabs(1); });
         Setting(page, "设备诊断", "USB、串口与控制器维护", () => { ShowPage(DevicePage); deviceTabs(3); });
-        Setting(page, "关于", "界面使用 HarmonyOS Sans SC", () => ShowPagedText("GRBL Tool Mobile 0.9.0",
+        Setting(page, "关于", "界面使用 HarmonyOS Sans SC", () => ShowPagedText("GRBL Tool Mobile 0.9.1",
             "界面使用 HarmonyOS Sans SC\n© 2021 Huawei Device Co., Ltd.\nGPL-3.0-or-later\nOpenCV / OpenCvSharp / Sdcb：Apache-2.0\nUSBSerialForAndroid / SkiaSharp / Svg.Skia：MIT\nClipper2：Boost-1.0\nCyotek：MIT"));
     }
 

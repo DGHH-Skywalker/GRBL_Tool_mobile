@@ -7,13 +7,24 @@ namespace LaserMobile.AndroidApp;
 public sealed partial class MainActivity
 {
     private UsbCatalogEntry[] usbInventory = [];
-    private Button dtrButton = null!, rtsButton = null!;
+    private Button dtrButton = null!, rtsButton = null!, readStrategyButton = null!;
     private UsbConnectionSettings ReadUsbSettings() => UsbConnectionSettings.Parse(preferences.GetString("usbSettings", "{}")!);
     private void SaveUsbSettings(UsbConnectionSettings value)
     {
         value.Validate(); using var edit = preferences.Edit(); edit!.PutString("usbSettings", value.ToJson()); edit.Apply();
         if (dtrButton is not null) dtrButton.Text = "DTR · " + LineName(value.Dtr);
         if (rtsButton is not null) rtsButton.Text = "RTS · " + LineName(value.Rts);
+        if (readStrategyButton is not null) readStrategyButton.Text = ReadStrategyName(value.ReadStrategy);
+    }
+    private static string ReadStrategyName(UsbReadStrategy strategy) =>
+        strategy == UsbReadStrategy.Legacy1024 ? "读取 · 1024 B" : "读取 · 单包";
+    private void ChooseReadStrategy()
+    {
+        Choices("USB 读取 · 下次连接生效", ["单包 · 按端点大小", "兼容 · 固定 1024 B"], index =>
+        {
+            SaveUsbSettings(ReadUsbSettings() with { ReadStrategy = (UsbReadStrategy)index });
+            return Task.CompletedTask;
+        }, (int)ReadUsbSettings().ReadStrategy);
     }
     private static string LineName(UsbLineLevel level) => level switch { UsbLineLevel.Low => "拉低", UsbLineLevel.High => "拉高", _ => "保持" };
     private void ChooseLine(bool dtr)
@@ -31,7 +42,8 @@ public sealed partial class MainActivity
         }
         var screen = OpenPanel("USB 设备诊断");
         Label(screen, $"Android 已枚举 {usbInventory.Length} 个 USB 设备 · 串口 {devices.Count} 个", 14, 2);
-        Label(screen, $"下次连接：DTR {LineName(ReadUsbSettings().Dtr)} / RTS {LineName(ReadUsbSettings().Rts)}", 12, 2);
+        var settings = ReadUsbSettings();
+        Label(screen, $"下次连接：DTR {LineName(settings.Dtr)} / RTS {LineName(settings.Rts)} / {ReadStrategyName(settings.ReadStrategy)}", 12, 2);
         if (usbInventory.Length == 0) Label(screen, "Android 当前未枚举到 USB 设备，请检查 OTG 数据连接。", 14, 3);
         foreach (var row in usbInventory)
         {

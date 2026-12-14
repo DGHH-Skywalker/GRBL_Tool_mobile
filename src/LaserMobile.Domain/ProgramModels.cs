@@ -10,7 +10,25 @@ public sealed record JobLimits(double Width, double Height, double MaxFeed, doub
     }
 }
 public sealed record ToolSegment(double X1, double Y1, double X2, double Y2, bool Rapid, double Power);
-public sealed record ProgramAnalysis(JobPlan Plan, IReadOnlyList<ToolSegment> Segments, double MinX, double MinY, double MaxX, double MaxY, double EstimatedSeconds, bool EmitsLaser);
+public sealed record ProgramAnalysis(JobPlan Plan, IReadOnlyList<ToolSegment> Segments, double MinX, double MinY, double MaxX, double MaxY, double EstimatedSeconds, bool EmitsLaser)
+{
+    public double MinFeed { get; init; }
+    public double MaxFeed { get; init; }
+    public double MinPositivePower { get; init; }
+    public double MaxPower { get; init; }
+    public int ShortSegments { get; init; }
+    public int EnableTransitions { get; init; }
+    public string PathSummary => $"短线段 (<0.1 mm) {ShortSegments} · 启停切换 {EnableTransitions}";
+
+    public string ParameterSummary(double? deviceMax)
+    {
+        static string Range(double min, double max) => min == max ? $"{max:0.###}" : $"{min:0.###}–{max:0.###}";
+        var percent = deviceMax is > 0 && double.IsFinite(deviceMax.Value)
+            ? $" ({Range(MinPositivePower / deviceMax.Value * 100, MaxPower / deviceMax.Value * 100)}%)" : "";
+        var feed = MaxFeed == 0 ? "—" : Range(MinFeed, MaxFeed);
+        return $"S {Range(MinPositivePower, MaxPower)}{percent} · F {feed} mm/min";
+    }
+}
 public sealed record WorkPosition(double X, double Y);
 public sealed record SessionSnapshot(Guid SessionId, long ControllerEpoch, string Connection, string Firmware, string Machine, string Position, bool LaserMode, double? MaxPower, ExecutionSnapshot? Execution, string? Error, long Sequence)
 {

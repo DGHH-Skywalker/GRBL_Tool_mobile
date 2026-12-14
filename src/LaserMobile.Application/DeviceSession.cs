@@ -7,7 +7,7 @@ using LaserMobile.Persistence;
 namespace LaserMobile.Application;
 
 /// <summary>One gate owns parser, writer, controller epoch and execution transitions.</summary>
-public sealed class DeviceSession : IAsyncDisposable
+public sealed partial class DeviceSession : IAsyncDisposable
 {
     private readonly IByteTransport transport;
     private readonly ExecutionStore store;
@@ -17,8 +17,7 @@ public sealed class DeviceSession : IAsyncDisposable
     private readonly Guid id = Guid.NewGuid();
     private readonly long started = Stopwatch.GetTimestamp();
     private readonly Queue<string> management = new();
-    private readonly Queue<string> trace = new();
-    private readonly Queue<string> events = new();
+    private bool resyncAfterReset;
     private DateTimeOffset? querySent;
     private bool autoConfigure;
     private DateTimeOffset lastQueryTimeout;
@@ -46,37 +45,17 @@ public sealed class DeviceSession : IAsyncDisposable
     public DeviceSession(IByteTransport transport, ExecutionStore store)
     {
         this.transport = transport; this.store = store;
-        framer.LineReceived += line => Trace("RX " + line, !line.StartsWith('<'));
+        framer.LineReceived += line => Trace("RX " + line);
         snapshot = new(id, 0, connection, firmware, machine, position, false, null, null, null, 0);
     }
     public void Run(bool configureOnConnect = false)
     {
         if (running) throw new InvalidOperationException("会话已启动");
-        autoConfigure = configureOnConnect;
+        autoConfigure = resyncAfterReset = configureOnConnect;
+        Trace($"Session {id} autoConfigure={configureOnConnect}", Category.Session);
         running = true; reader = Task.Run(ReadLoop); ticker = Task.Run(TickLoop);
     }
     private void AddLog(string s) { lock (logs) { logs.Enqueue(s); while (logs.Count > 300) logs.Dequeue(); } }
-    private void Trace(string message, bool important = false)
-    {
-        var record = $"+{Now.ToUnixTimeMilliseconds()}ms #{sequence} {message}";
-        lock (logs)
-        {
-            trace.Enqueue(record);
-            while (trace.Count > 600) trace.Dequeue();
-            if (!important) return;
-            events.Enqueue(record);
-            while (events.Count > 120) events.Dequeue();
-        }
-    }
-
-    public void LogEvent(string message) => Trace(message, true);
-
-    public string Diagnostics()
-    {
-        lock (logs)
-            return $"{Snapshot}\n[events]\n{string.Join('\n', events)}\n[wire]\n{string.Join('\n', trace)}";
-    }
-
     private async Task ReadLoop()
     {
         try
@@ -93,14 +72,19 @@ public sealed class DeviceSession : IAsyncDisposable
                         if (response is Message fragment && fragment.Text.EndsWith('>'))
                         {
                             controlRevision++;
-                            Trace("Malformed status tail", true);
+                            Trace("Malformed status tail", Category.Errors);
                             wpos = mpos = null;
                             position = "坐标待同步";
                         }
                         if (response is Welcome welcome)
                         {
                             InvalidateConfiguration(); needsReset = false; machine = "Unknown"; lastStatus = DateTimeOffset.MinValue;
-                            epoch++; firmware = welcome.Text; pending = null; management.Clear(); maxPower = null; laserMode = false; homing = false; standardFrame = false; mpos = wco = wpos = null;
+                            if (positioning is null) Volatile.Write(ref positionStatus, "");
+                            else UpdatePosition("控制器复位", true);
+                            reportScale = double.NaN; querySent = null; autoConfigure = resyncAfterReset;
+                            position = "坐标待同步";
+                            epoch++; Trace("Controller startup " + welcome.Text, Category.Session);
+                            firmware = welcome.Text; pending = null; management.Clear(); maxPower = null; laserMode = false; homing = false; standardFrame = false; mpos = wco = wpos = null;
                             if (sender is { IsTerminal: false }) sender.Receive(response, Now);
                         }
                         if (response is Message message)
@@ -159,12 +143,17 @@ public sealed class DeviceSession : IAsyncDisposable
                             if (previous is not null && (wpos is null || !previous.SequenceEqual(wpos))) controlRevision++;
                             static string Pair(double[]? xy) => xy is null ? "待同步" : FormattableString.Invariant($"X {xy[0]:0.###}  Y {xy[1]:0.###}");
                             position = $"工件 {Pair(wpos)}\n机器 {Pair(mpos)} · mm";
+                            ObservePosition();
                             if (autoConfigure && machine == "Idle" && pending is null && !needsReset)
                                 await BeginConfiguration();
                         }
                         if (pending is not null && response is Acknowledgement or CommandError)
                         {
                             lastManagementReply = Now;
+                            Trace($"Response {pending} {response}", response is CommandError ? Category.Errors : Category.Session);
+                            if (response is CommandError) UpdatePosition("设备拒绝指令", true);
+                            else if (pending is "origin" or "jog" or "home" or "G54 G17 G94")
+                                UpdatePosition("已应答，等待坐标");
                             // A status already in flight can restore the old offset between TX and ACK.
                             // Require a position in the new frame even when the controller rejects the change.
                             if (pending is "origin" or "G54 G17 G94")
@@ -182,7 +171,7 @@ public sealed class DeviceSession : IAsyncDisposable
                             pending = null; await SendManagement();
                         }
                         else if (sender is not null) { sender.Receive(response, Now); await FlushSender(); }
-                        if (response is Alarm alarm) { management.Clear(); pending = null; machine = "Alarm"; error = $"ALARM:{alarm.Code}"; InvalidateConfiguration(); }
+                        if (response is Alarm alarm) { Trace($"ALARM:{alarm.Code}", Category.Errors); UpdatePosition("设备报警", true); management.Clear(); pending = null; machine = "Alarm"; error = $"ALARM:{alarm.Code}"; InvalidateConfiguration(); }
                         Publish();
                     }
                 }
@@ -214,7 +203,7 @@ public sealed class DeviceSession : IAsyncDisposable
                     {
                         if (querySent is not null && Now - lastQueryTimeout > TimeSpan.FromSeconds(5))
                         {
-                            Trace("Status query timeout", true);
+                            Trace("Status query timeout", Category.Errors);
                             lastQueryTimeout = Now;
                         }
                         await Write("?");
@@ -242,6 +231,7 @@ public sealed class DeviceSession : IAsyncDisposable
     });
     private async Task BeginConfiguration()
     {
+        Trace("Configuration started", Category.Session);
         autoConfigure = false;
         reportScale = double.NaN;
         mpos = wpos = wco = null;
@@ -252,11 +242,12 @@ public sealed class DeviceSession : IAsyncDisposable
     public Task SelectStandardFrame() => UnderGate(async () =>
     {
         RequireIdle(); armed = false; controlRevision++; standardFrame = false; wpos = wco = null;
-        management.Enqueue("G54 G17 G94"); management.Enqueue("$G"); await SendManagement();
+        BeginPosition("工作模式"); management.Enqueue("G54 G17 G94"); management.Enqueue("$G"); await SendManagement();
     });
     public Task CancelJog() => UnderGate(async () =>
     {
         if (machine != "Jog" || sender is { IsTerminal: false }) throw new InvalidOperationException("当前没有可取消的点动");
+        UpdatePosition("请求取消");
         await WriteBytes(new byte[] { 0x85 }, "[JOG CANCEL]");
     });
     public bool HomingEnabled => homing;
@@ -264,7 +255,7 @@ public sealed class DeviceSession : IAsyncDisposable
     {
         RequireIdle(true);
         if (!homing || !hardwareConfirmed) throw new InvalidOperationException("回零需 $22=1 和开关/方向确认");
-        InvalidateConfiguration(); wpos = mpos = wco = null; pending = "home"; commandDeadline = Now + TimeSpan.FromMinutes(2); await Write("$H\n");
+        InvalidateConfiguration(); wpos = mpos = wco = null; BeginPosition("回零"); pending = "home"; commandDeadline = Now + TimeSpan.FromMinutes(2); await Write("$H\n");
     });
     public Task Unlock(bool confirmed) => UnderGate(async () =>
     {
@@ -281,15 +272,15 @@ public sealed class DeviceSession : IAsyncDisposable
     {
         RequireIdle();
         if (!Snapshot.CanPosition) throw new InvalidOperationException("等待最新位置");
-        if (!double.IsFinite(step) || step is <= 0 or > 10 || !double.IsFinite(feed) || feed is <= 0 or > 1200 || Math.Abs(x) + Math.Abs(y) != 1) throw new ArgumentException("点动参数超限");
-        armed = false; controlRevision++; pending = "jog"; commandDeadline = Now + TimeSpan.FromSeconds(5);
-        await Write(FormattableString.Invariant($"$J=G91 G21 X{x * step:0.###} Y{y * step:0.###} F{feed:0.###}\n"));
+        var command = LaserGrblJog.StepCommand(x, y, step, feed);
+        armed = false; controlRevision++; BeginPosition("点动"); pending = "jog"; commandDeadline = Now + TimeSpan.FromSeconds(5);
+        await Write(command);
     });
     public Task SetOrigin() => UnderGate(async () =>
     {
         RequireIdle();
         if (!standardFrame || mpos is null && wpos is null) throw new InvalidOperationException("请先同步工作模式和坐标");
-        armed = false; controlRevision++; wpos = wco = null; pending = "origin"; commandDeadline = Now + TimeSpan.FromSeconds(5);
+        armed = false; controlRevision++; wpos = wco = null; BeginPosition("设零"); pending = "origin"; commandDeadline = Now + TimeSpan.FromSeconds(5);
         await Write("G10 L20 P1 X0 Y0\n");
     });
     private void InvalidateConfiguration()
@@ -300,6 +291,8 @@ public sealed class DeviceSession : IAsyncDisposable
     {
         if (!confirmed || connection != "Connected" || sender is { IsTerminal: false }) throw new InvalidOperationException("请先结束活动任务并确认复位");
         InvalidateConfiguration(); pending = null; management.Clear(); wpos = mpos = wco = null;
+        UpdatePosition("等待复位", true);
+        reportScale = double.NaN; autoConfigure = false;
         machine = "Unknown"; lastStatus = DateTimeOffset.MinValue; await Write("\u0018"); Publish();
     });
     public Task Arm(bool confirmed) => UnderGate(() =>
@@ -349,6 +342,7 @@ public sealed class DeviceSession : IAsyncDisposable
             armed = false;
             controlRevision++;
             sender = prepared.candidate; error = null;
+            Trace($"Start {commandId} {firmware} laser={laserMode} maxS={maxPower} rx={receiveBufferBytes} {PositionDetails()}", Category.Execution);
             await FlushSender(); Publish();
         });
     }
@@ -377,7 +371,7 @@ public sealed class DeviceSession : IAsyncDisposable
         }
         catch (Exception ex)
         {
-            Trace("Operation failed: " + ex.Message, true);
+            Trace("Operation failed: " + ex.Message, Category.Errors);
             throw;
         }
         finally { gate.Release(); }
@@ -388,6 +382,11 @@ public sealed class DeviceSession : IAsyncDisposable
         foreach (var write in sender.DrainWrites()) await Write(write);
         var value = sender.Snapshot;
         var signature = $"{value.ExecutionId}:{value.State}:{value.SentLines}:{value.AcknowledgedLines}:{value.Error}";
+        if (value.State != savedState)
+        {
+            Trace($"Execution {value.ExecutionId} {value.State} ACK={value.AcknowledgedLines}/{value.TotalLines} {value.Error}", Category.Execution);
+            if (value.Error is not null) Trace(value.Error, Category.Errors);
+        }
         if (value.State != savedState && value.State is ExecutionState.Interrupted or ExecutionState.Cancelled or ExecutionState.Failed)
         {
             InvalidateConfiguration();
@@ -403,7 +402,8 @@ public sealed class DeviceSession : IAsyncDisposable
     {
         var start = Now;
         var command = sender is { IsTerminal: false } && bytes.Length > 1 ? "[job line]" : label;
-        Trace($"TX {command} bytes={bytes.Length}", command != "?" && command != "[job line]");
+        if (positioning is not null && command != "?") Trace($"{positioning} TX {command}", Category.Actions);
+        Trace($"TX {command} bytes={bytes.Length}");
         try
         {
             await transport.WriteAsync(bytes, stop.Token);
@@ -443,13 +443,27 @@ public sealed class DeviceSession : IAsyncDisposable
     {
         var fresh = connection == "Connected" && Now - lastStatus <= TimeSpan.FromSeconds(2);
         bool located = fresh && lastStatus > lastManagementReply && pending is null && management.Count == 0;
-        Volatile.Write(ref snapshot, new(id, epoch, connection, firmware, fresh ? machine : "Unknown", located ? position : "坐标待同步", laserMode, maxPower, sender?.Snapshot, error, ++sequence)
-        { ControlRevision = controlRevision, Readiness = Readiness(),
-            CanPosition = located && !needsReset && machine == "Idle" && sender is not { IsTerminal: false } && (mpos is not null || wpos is not null),
-            IsArmed = armed && fresh, CanArm = !needsReset && connection == "Connected" && machine == "Idle" && Now - lastStatus <= TimeSpan.FromSeconds(2)
-            && lastStatus > lastManagementReply && pending is null && management.Count == 0 && sender is not { IsTerminal: false }
-            && configurationComplete && standardFrame && wpos is not null && lastStatus >= configurationCompletedAt,
-            WorkX = located ? wpos?[0] : null, WorkY = located ? wpos?[1] : null, ReceiveBufferBytes = receiveBufferBytes });
+        lock (logs)
+        {
+            Volatile.Write(ref snapshot, new(id, epoch, connection, firmware, fresh ? machine : "Unknown", located ? position : "坐标待同步", laserMode, maxPower, sender?.Snapshot, error, ++sequence)
+            { ControlRevision = controlRevision, Readiness = Readiness(),
+                CanPosition = located && !needsReset && machine == "Idle" && sender is not { IsTerminal: false } && (mpos is not null || wpos is not null),
+                IsArmed = armed && fresh, CanArm = !needsReset && connection == "Connected" && machine == "Idle" && Now - lastStatus <= TimeSpan.FromSeconds(2)
+                && lastStatus > lastManagementReply && pending is null && management.Count == 0 && sender is not { IsTerminal: false }
+                && configurationComplete && standardFrame && wpos is not null && lastStatus >= configurationCompletedAt,
+                WorkX = located ? wpos?[0] : null, WorkY = located ? wpos?[1] : null, ReceiveBufferBytes = receiveBufferBytes });
+            if (snapshot.CanArm && initialSync is null)
+            {
+                initialSync = $"{snapshot} {PositionDetails()}";
+                Trace("Initial sync complete " + PositionDetails(), Category.Session);
+            }
+            if (sender is not null && (sender.State != summarizedState || Now - lastSummary >= TimeSpan.FromSeconds(1)))
+            {
+                transportSummary = sender.TransportSummary;
+                summarizedState = sender.State;
+                lastSummary = Now;
+            }
+        }
     }
     public async Task DeviceDetached()
     {
@@ -467,7 +481,8 @@ public sealed class DeviceSession : IAsyncDisposable
     private async Task FailLocked(string reason)
     {
         if (connection != "Connected" || stop.IsCancellationRequested) return;
-        Trace(reason, true);
+        Trace(reason, Category.Errors);
+        UpdatePosition("连接中断", true);
         InvalidateConfiguration();
         error = reason;
         connection = "Lost";
@@ -483,7 +498,7 @@ public sealed class DeviceSession : IAsyncDisposable
                 foreach (var hold in sender.DrainWrites())
                 {
                     try { await transport.WriteAsync(Encoding.ASCII.GetBytes(hold), CancellationToken.None); }
-                    catch (Exception ex) { Trace("Hold delivery unknown: " + ex.Message, true); }
+                    catch (Exception ex) { Trace("Hold delivery unknown: " + ex.Message, Category.Errors); }
                 }
                 store.Save(sender.Snapshot);
             }

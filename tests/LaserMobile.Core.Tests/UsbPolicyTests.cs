@@ -5,6 +5,33 @@ namespace LaserMobile.Core.Tests;
 public sealed class UsbPolicyTests
 {
     private static readonly UsbInterfaceDescriptor[] Cdc = [new(2, 2, 1, false, false), new(10, 0, 0, true, true)];
+    [Theory]
+    [InlineData(32)]
+    [InlineData(64)]
+    [InlineData(128)]
+    [InlineData(512)]
+    public void ExistingSettingsUseSinglePacketUnlessLegacyIsSelected(int bytes)
+    {
+        var original = UsbConnectionSettings.Parse("""{"Dtr":"High","Rts":"Low"}""");
+        Assert.Equal(UsbReadStrategy.SinglePacket, original.ReadStrategy);
+        Assert.Equal(bytes, original.ReadBufferBytes([bytes, bytes]));
+        var next = original with { ReadStrategy = UsbReadStrategy.Legacy1024 };
+        var restored = UsbConnectionSettings.Parse(next.ToJson());
+        Assert.Equal(next, restored);
+        Assert.Equal(1024, restored.ReadBufferBytes([bytes]));
+    }
+
+    [Fact]
+    public void MissingAmbiguousOrInvalidBulkInSizeUsesCompatibilityBuffer()
+    {
+        var settings = new UsbConnectionSettings();
+        Assert.Equal(1024, settings.ReadBufferBytes([]));
+        Assert.Equal(1024, settings.ReadBufferBytes([32, 64]));
+        Assert.Equal(1024, settings.ReadBufferBytes([0]));
+        Assert.Equal(1024, settings.ReadBufferBytes([2048]));
+        Assert.Throws<FormatException>(() => UsbConnectionSettings.Parse("""{"ReadStrategy":42}"""));
+    }
+
     [Fact] public void UnknownVidCdcDeviceCanMatchByStandardAcmInterfaces()
     {
         var mapping = new UsbDriverMapping(0x1234, 0x5678, UsbDriverFamily.CdcAcm);

@@ -148,6 +148,8 @@ public sealed partial class MainActivity
             if (lockWhileRunning) button.Enabled = false;
             try
             {
+                if (positioning.Contains(button) || button == cancelJog)
+                    CurrentSession()?.LogEvent($"UI {text} step={jogStep.Text}");
                 var task = action();
                 if (lockWhileRunning && !task.IsCompleted) button.Text = "处理中…";
                 await task;
@@ -221,13 +223,13 @@ public sealed partial class MainActivity
         var steps = Row(p);
         jogStep = Number(p, "点动步长 mm（0.1–10）", "1", "jogStep");
         bool ValidStep() => double.TryParse(jogStep.Text, System.Globalization.NumberStyles.Float,
-            System.Globalization.CultureInfo.InvariantCulture, out var value) && value is >= .1 and <= 10;
+            System.Globalization.CultureInfo.InvariantCulture, out var value) && LaserMobile.Grbl.LaserGrblJog.ValidStep(value);
         if (!ValidStep()) jogStep.Text = "1";
         var stepError = Label(p, "", 12, 1);
         stepError.Visibility = ViewStates.Gone;
         jogStep.TextChanged += (_, _) =>
         {
-            stepError.Text = "请输入 0.1 至 10 mm";
+            stepError.Text = "0.1 至 10 mm，最多三位小数";
             stepError.Visibility = ValidStep() ? ViewStates.Gone : ViewStates.Visible;
             UpdateActionAvailability();
         };
@@ -249,7 +251,10 @@ public sealed partial class MainActivity
         row = CompactRow(parts[2]); areaWidth = CompactNumber(row, "区域宽 mm", "工作区域宽度 mm", "40", "areaWidth"); areaHeight = CompactNumber(row, "区域高 mm", "工作区域高度 mm", "40", "areaHeight");
         row = CompactRow(parts[2]); maxFeed = CompactNumber(row, "进给上限", "进给上限 mm/min", "1200", "maxFeed"); maxPower = CompactNumber(row, "功率上限 S", "功率上限 S（设备 $30）", "1000", "maxPower");
         row = CompactRow(parts[2]); baud = CompactNumber(row, "波特率", "波特率", "115200", "baud");
-        row = Row(parts[2]); var usbSettings = ReadUsbSettings();
+        var usbSettings = ReadUsbSettings();
+        readStrategyButton = Button(row, ReadStrategyName(usbSettings.ReadStrategy), () => { ChooseReadStrategy(); return Task.CompletedTask; });
+        readStrategyButton.ContentDescription = "USB 读取策略";
+        row = Row(parts[2]);
         dtrButton = Button(row, "DTR · " + LineName(usbSettings.Dtr), () => { ChooseLine(true); return Task.CompletedTask; }); dtrButton.ContentDescription = "设置 DTR";
         rtsButton = Button(row, "RTS · " + LineName(usbSettings.Rts), () => { ChooseLine(false); return Task.CompletedTask; }); rtsButton.ContentDescription = "设置 RTS";
         Button(parts[2], "导入设备配置 JSON", () => OpenPicker(ImportSource.DeviceProfile));
@@ -260,7 +265,7 @@ public sealed partial class MainActivity
         row = Row(p); Button(row, "模拟报警", () => { Demo().InjectAlarm(); return Task.CompletedTask; }); Button(row, "模拟复位", () => { Demo().InjectReset(); return Task.CompletedTask; });
         row = Row(p); Button(row, "模拟断线", () => { Demo().InjectDisconnect(); return Task.CompletedTask; }); Button(row, "协议日志", () => { ShowPagedText("协议日志", string.Join('\n', Session().Log)); return Task.CompletedTask; });
         row = Row(p); Button(row, "导出日志", () => ExportDocument(22, "grbl-diagnostics.txt"));
-        Button(row, "关于", () => { ShowPagedText("GRBL Tool Mobile 0.9.0", "界面使用 HarmonyOS Sans SC\nGPL-3.0-or-later\nOpenCV / OpenCvSharp / Sdcb：Apache-2.0\nUSBSerialForAndroid / SkiaSharp / Svg.Skia：MIT\nClipper2：Boost-1.0\nCyotek 抖动：MIT\n源码 github.com/DGHH-Skywalker/GRBL_Tool_mobile"); return Task.CompletedTask; });
+        Button(row, "关于", () => { ShowPagedText("GRBL Tool Mobile 0.9.1", "界面使用 HarmonyOS Sans SC\nGPL-3.0-or-later\nOpenCV / OpenCvSharp / Sdcb：Apache-2.0\nUSBSerialForAndroid / SkiaSharp / Svg.Skia：MIT\nClipper2：Boost-1.0\nCyotek 抖动：MIT\n源码 github.com/DGHH-Skywalker/GRBL_Tool_mobile"); return Task.CompletedTask; });
     }
     private async Task DisconnectDevice()
     {

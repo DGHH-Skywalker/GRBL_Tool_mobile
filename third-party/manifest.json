@@ -39,12 +39,13 @@
       ]
     },
     {
-      "component": "desktop grayscale, threshold, dither loop, power and line-to-line adaptation",
+      "component": "desktop grayscale, threshold, dither loop, power, horizontal segment extraction and XY step jogging",
       "repository": "https://github.com/arkypita/LaserGRBL",
       "commit": "1f9337b3af27133f8b1696e41cc110f2af74d04f",
       "sourceFiles": [
         "LaserGRBL/RasterConverter/ImageTransform.cs",
-        "LaserGRBL/GrblFile.cs"
+        "LaserGRBL/GrblFile.cs",
+        "LaserGRBL/Core/GrblCore.cs"
       ],
       "license": "GPL-3.0-or-later",
       "copyright": "Copyright (c) 2016-2021 Diego Settimi",
@@ -52,6 +53,7 @@
         "src/LaserMobile.Cam/LaserGrblImageMath.cs",
         "src/LaserMobile.Cam/Diffusion.cs",
         "src/LaserMobile.Cam/RasterCam.cs",
+        "src/LaserMobile.Grbl/LaserGrblJog.cs",
         "src/LaserMobile.Imaging.Skia/LaserGrblContours.cs"
       ],
       "modifications": [

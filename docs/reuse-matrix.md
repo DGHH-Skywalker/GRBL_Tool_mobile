@@ -28,3 +28,13 @@
 0.7 引入 OpenCV 4.13 / OpenCvSharp 4.13.0.20260602；Linux 使用 Sdcb mini 4.13.0.45，Android 在 Actions 复用同一精简补丁并从固定源码构建 16 KB 原生库。图文采用现有 Clipper2 的精确像素矩形并集。ZXing.Net 只加入测试，验证完整二维码还原与解码。参考项目、原生包实际检查、源码版本、许可证和验收边界见 [ADR 0010](adr/0010-opencv-fidelity-and-adaptive-layout.md)。
 
 0.7.1 位图选择直接复用 Android Photo Picker / 旧版相册 ACTION_PICK，保持现有 ContentResolver、Skia 校验、原生 Views 和 Task；无新增运行时依赖。采用 AOSP MediaProvider 的 Photo Picker 作为真实 UI 回归入口，避免自行实现相册。参考与验证方案见 [ADR 0011](adr/0011-photo-picker-and-stable-actions.md)。
+
+### 0.9.1 桌面版水平扫描段
+
+从 [GrblFile.cs](https://github.com/arkypita/LaserGRBL/blob/1f9337b3af27133f8b1696e41cc110f2af74d04f/LaserGRBL/GrblFile.cs#L990-L1015) 的固定提交直接移植水平扫描的 GetSegments、[ExtractSegment](https://github.com/arkypita/LaserGRBL/blob/1f9337b3af27133f8b1696e41cc110f2af74d04f/LaserGRBL/GrblFile.cs#L1104-L1124) 和 XSegment 的有符号长度计算。原始文件 SHA-256 为 `57646a2eec63a21a41162f5f1568d31a7639a21aec189f09c34e430085a0a25f`，Diego Settimi，GPL-3.0-or-later。对应第三方清单已有的 GrblFile.cs 和 RasterCam.cs 条目。
+
+RasterCam.Generate 使用字节行切片、值类型和复用的行缓冲，保留原版以整数 S 合并、逆向累加和末段封口逻辑。空移与换行继续使用移动端显式关光和绝对坐标。DesktopSegmentTests 覆盖首尾白区、相邻同功率、末个像素、单向与双向行。
+
+### 0.9.1 单轴点动
+
+基于 [LaserGRBL GrblCore.EnqueueJogV11](https://github.com/arkypita/LaserGRBL/blob/1f9337b3af27133f8b1696e41cc110f2af74d04f/LaserGRBL/Core/GrblCore.cs#L1857-L1882) 的 GRBL 1.1 相对步进分支。保留单轴、方向符号及无空格命令格式，适配为显式毫米和最多三位小数，进给使用固定小数点。由 DeviceSession 独占发送。许可证 GPL-3.0-or-later，测试 LaserGrblJogTests。

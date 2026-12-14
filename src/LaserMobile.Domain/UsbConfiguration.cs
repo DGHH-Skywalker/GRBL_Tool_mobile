@@ -6,6 +6,8 @@ namespace LaserMobile.Domain;
 public enum UsbDriverFamily { CdcAcm, Ftdi, Cp21xx, Ch34x, Prolific }
 [JsonConverter(typeof(JsonStringEnumConverter<UsbLineLevel>))]
 public enum UsbLineLevel { Preserve, Low, High }
+[JsonConverter(typeof(JsonStringEnumConverter<UsbReadStrategy>))]
+public enum UsbReadStrategy { SinglePacket, Legacy1024 }
 public sealed record UsbInterfaceDescriptor(int Class, int Subclass, int Protocol, bool BulkIn, bool BulkOut);
 public sealed record UsbDriverMapping(int VendorId, int ProductId, UsbDriverFamily Driver)
 {
@@ -20,8 +22,20 @@ public sealed record UsbDriverMapping(int VendorId, int ProductId, UsbDriverFami
 }
 public sealed record UsbConnectionSettings(UsbLineLevel Dtr = UsbLineLevel.Preserve, UsbLineLevel Rts = UsbLineLevel.Preserve, IReadOnlyList<UsbDriverMapping>? Mappings = null)
 {
+    public UsbReadStrategy ReadStrategy { get; init; } = UsbReadStrategy.SinglePacket;
+
+    public int ReadBufferBytes(IEnumerable<int> bulkInPacketSizes)
+    {
+        Validate();
+        if (ReadStrategy == UsbReadStrategy.Legacy1024) return 1024;
+        // A single size is reliable only when all candidate bulk IN endpoints agree.
+        var sizes = bulkInPacketSizes.Distinct().Take(2).ToArray();
+        return sizes.Length == 1 && sizes[0] is > 0 and <= 1024 ? sizes[0] : 1024;
+    }
+
     public void Validate()
     {
+        if (!Enum.IsDefined(ReadStrategy)) throw new FormatException("USB 读取策略无效");
         if (!Enum.IsDefined(Dtr) || !Enum.IsDefined(Rts)) throw new FormatException("DTR/RTS 配置无效");
         if (Mappings is not { } maps) return;
         if (maps.Count > 32) throw new FormatException("USB 映射超过 32 项");

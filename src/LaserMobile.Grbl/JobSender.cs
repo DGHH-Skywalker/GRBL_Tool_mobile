@@ -11,7 +11,22 @@ public sealed class JobSender
     private DateTimeOffset deadline;
     private DateTimeOffset statusDeadline;
     private DateTimeOffset nextQuery;
-    private readonly Queue<int> inFlight = new();
+    private readonly Queue<(int Bytes, DateTimeOffset Queued)> inFlight = new();
+    private DateTimeOffset started, observed;
+    private double totalAckMs, longestAckMs;
+    private int idleTransitions;
+    private string buffer = "unknown";
+    // Enqueue-to-ACK includes the time waiting for earlier lines in the RX window.
+    public string TransportSummary
+    {
+        get
+        {
+            var seconds = (observed - started).TotalSeconds;
+            var rate = seconds > 0 ? sent / seconds : 0;
+            var average = acknowledged == 0 ? 0 : totalAckMs / acknowledged;
+            return FormattableString.Invariant($"queuedLinesPerSec={rate:0.##} pending={sent - acknowledged} meanQueueToAckMs={average:0.##} maxQueueToAckMs={longestAckMs:0.##} RunToIdle={idleTransitions} Bf={buffer}");
+        }
+    }
     private readonly int? receiveWindowBytes;
     private int occupiedBytes;
     private bool barrierPending;
@@ -48,6 +63,7 @@ public sealed class JobSender
     {
         if (State != ExecutionState.Ready) throw new InvalidOperationException("Execution already started.");
         if (!verifiedBarrier) throw new InvalidOperationException("Completion barrier must be verified.");
+        started = observed = now;
         State = ExecutionState.Running;
         statusDeadline = now + statusTimeout;
         nextQuery = now;
@@ -60,6 +76,7 @@ public sealed class JobSender
     public void Tick(DateTimeOffset now)
     {
         if (IsTerminal || State == ExecutionState.Ready) return;
+        observed = now;
         if (now >= statusDeadline) { Interrupt("Controller status timeout."); return; }
         if ((inFlight.Count > 0 || barrierPending) && now >= deadline && State is not (ExecutionState.Paused or ExecutionState.Pausing))
         { Interrupt("Acknowledgement timeout; movement is not replayed."); return; }
@@ -73,6 +90,7 @@ public sealed class JobSender
     public void Receive(GrblResponse response, DateTimeOffset now)
     {
         if (IsTerminal || State == ExecutionState.Ready) return;
+        observed = now;
         if (State == ExecutionState.Cancelling && response is Acknowledgement) return;
         switch (response)
         {
@@ -83,6 +101,8 @@ public sealed class JobSender
             case Alarm a: Interrupt($"ALARM:{a.Code}"); break;
             case CommandError e: Interrupt($"error:{e.Code}"); break;
             case Status s:
+                if (machine == "Run" && s.State == "Idle" && State == ExecutionState.Running) idleTransitions++;
+                if (s.Fields.TryGetValue("Bf", out var available)) buffer = available;
                 machine = s.State; statusDeadline = now + statusTimeout;
                 if (s.State.StartsWith("Alarm", StringComparison.Ordinal) || s.State.StartsWith("Door", StringComparison.Ordinal))
                 { Interrupt(s.State); break; }
@@ -90,7 +110,13 @@ public sealed class JobSender
                 if (State == ExecutionState.Draining && barrierAcknowledged && completionQueryIssued && s.State == "Idle") State = ExecutionState.Completed;
                 break;
             case Acknowledgement:
-                if (inFlight.TryDequeue(out var bytes)) { occupiedBytes -= bytes; acknowledged++; deadline = now + acknowledgementTimeout; }
+                if (inFlight.TryDequeue(out var entry))
+                {
+                    var elapsed = (now - entry.Queued).TotalMilliseconds;
+                    totalAckMs += elapsed;
+                    longestAckMs = Math.Max(longestAckMs, elapsed);
+                    occupiedBytes -= entry.Bytes; acknowledged++; deadline = now + acknowledgementTimeout;
+                }
                 else if (barrierPending) { barrierPending = false; barrierAcknowledged = true; completionQueryIssued = false; nextQuery = now; }
                 else { Interrupt("Unexpected acknowledgement."); break; }
                 if (State is ExecutionState.Running or ExecutionState.Draining) SendNext(now);
@@ -130,7 +156,7 @@ public sealed class JobSender
             int bytes = job.Lines[sent].Length + 1;
             if (receiveWindowBytes is null ? inFlight.Count != 0 : occupiedBytes + bytes >= receiveWindowBytes.Value) break;
             if (inFlight.Count == 0) deadline = now + acknowledgementTimeout;
-            output.Enqueue(job.Lines[sent++] + "\n"); inFlight.Enqueue(bytes); occupiedBytes += bytes;
+            output.Enqueue(job.Lines[sent++] + "\n"); inFlight.Enqueue((bytes, now)); occupiedBytes += bytes;
         }
         if (sent == job.Lines.Count && inFlight.Count == 0)
         {

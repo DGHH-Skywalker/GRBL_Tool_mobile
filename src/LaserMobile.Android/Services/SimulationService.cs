@@ -34,7 +34,7 @@ public sealed class SimulationService : Service
             {
                 if (DeviceExecutionService.Current?.Session is not null) throw new InvalidOperationException("请先断开 USB 设备");
                 var store = new ExecutionStore(Path.Combine(FilesDir!.AbsolutePath, "executions.sqlite")); store.RecoverInterrupted();
-                Transport = new DemoTransport(); session = new DeviceSession(Transport, store); session.Run(); ConnectionError = null;
+                Transport = new DemoTransport(); session = new DeviceSession(Transport, store); session.Run(configureOnConnect: true); ConnectionError = null;
             }
             catch (Exception e) { ConnectionError = e.Message; }
         }

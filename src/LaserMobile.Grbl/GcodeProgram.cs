@@ -35,7 +35,8 @@ public static partial class GcodeProgram
         double minX = x, minY = y, maxX = x, maxY = y;
         bool absolute = true, unitsKnown = false, distanceKnown = false, enabled = false, emits = false;
         int motion = 0; bool laserInitialized = false, motionKnown = false;
-        int lineNumber = 0;
+        int lineNumber = 0, transitions = 0, shortSegments = 0;
+        double minPower = double.PositiveInfinity, maxPower = 0, minFeed = double.PositiveInfinity, maxFeed = 0;
         foreach (var raw in content.Replace("\r", "").Split('\n'))
         {
             lineNumber++;
@@ -84,9 +85,15 @@ public static partial class GcodeProgram
             {
                 if (enableThisLine == false) laserInitialized = true;
                 else if (!laserInitialized) throw new FormatException("开启激光前必须先 M5 初始化");
+                if (enabled != enableThisLine.Value) transitions++;
                 enabled = enableThisLine.Value;
             }
-            emits |= enabled && power > 0;
+            if (enabled && power > 0)
+            {
+                emits = true;
+                minPower = Math.Min(minPower, power);
+                maxPower = Math.Max(maxPower, power);
+            }
             if (words.ContainsKey('X') || words.ContainsKey('Y'))
             {
                 if (!laserInitialized) throw new FormatException("移动前必须先 M5 初始化");
@@ -100,7 +107,14 @@ public static partial class GcodeProgram
                 var activePower = motion == 1 && enabled ? power : 0;
                 emits |= activePower > 0;
                 segments.Add(new(x, y, nx, ny, motion == 0, activePower));
-                seconds += Math.Sqrt(Math.Pow(nx - x, 2) + Math.Pow(ny - y, 2)) / (motion == 0 ? limits.MaxFeed : feed) * 60;
+                double length = Math.Sqrt(Math.Pow(nx - x, 2) + Math.Pow(ny - y, 2));
+                if (length is > 0 and < 0.099999999) shortSegments++;
+                if (motion == 1)
+                {
+                    minFeed = Math.Min(minFeed, feed);
+                    maxFeed = Math.Max(maxFeed, feed);
+                }
+                seconds += length / (motion == 0 ? limits.MaxFeed : feed) * 60;
                 x = nx; y = ny; minX = Math.Min(minX, x); minY = Math.Min(minY, y); maxX = Math.Max(maxX, x); maxY = Math.Max(maxY, y);
             }
             lines.Add(string.Join(' ', matches.Select(m => m.Value)));
@@ -110,6 +124,11 @@ public static partial class GcodeProgram
         if (lines[^1] != "M5") lines.Add("M5");
         var canonical = string.Join('\n', lines) + "\n";
         var plan = new JobPlan(Guid.NewGuid(), Convert.ToHexStringLower(SHA256.HashData(Encoding.ASCII.GetBytes(canonical))), lines.AsReadOnly());
-        return new(plan, segments.AsReadOnly(), minX, minY, maxX, maxY, seconds, emits);
+        return new(plan, segments.AsReadOnly(), minX, minY, maxX, maxY, seconds, emits)
+        {
+            MinFeed = maxFeed == 0 ? 0 : minFeed, MaxFeed = maxFeed,
+            MinPositivePower = emits ? minPower : 0, MaxPower = maxPower,
+            ShortSegments = shortSegments, EnableTransitions = transitions + (enabled ? 1 : 0)
+        };
     }
 }
