@@ -1,0 +1,26 @@
+name: Downloadable build 13 preview
+on: workflow_dispatch
+permissions:
+  actions: read
+  contents: write
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      SHA: 1f5d2760b7bffe955ee8a2dfdfe31c2bc1f3b7b0
+      APK: GRBL-Tool-Mobile-0.9.0.apk
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-apk
+          run-id: 49218459817
+          github-token: ${{ github.token }}
+      - run: |
+          set -euo pipefail
+          gh api repos/$GH_REPO/actions/runs/49218459817/jobs | jq -e --arg sha "$SHA" '[.jobs[]|select(.head_sha==$sha and (.name=="core" or .name=="android") and .conclusion=="success")]|length==2'
+          sha256sum -c SHA256SUMS.txt
+          mv *-Signed.apk "$APK"
+          echo "9e2309de8f106d4097b106aec0b17a95632dac85f1ca0bd5e6e72e2e06287fc3  $APK" | sha256sum -c
+          gh release create v0.9.0-rc13 "$APK" --target "$SHA" --prerelease --title 'GRBL Tool Mobile 0.9.0 测试版 13' --notes '单次确认、自动同步和坐标偏移修复。123 项核心测试通过，模拟器回归进行中。尚待真机验证。'
