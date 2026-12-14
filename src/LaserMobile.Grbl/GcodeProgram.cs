@@ -18,13 +18,27 @@ public static partial class GcodeProgram
             throw new FormatException("加工文件含实时/配置字符或非 ASCII 字符");
         var lines = new List<string>(); var segments = new List<ToolSegment>();
         double x = origin?.X ?? 0, y = origin?.Y ?? 0, scale = 1, feed = 0, power = 0, seconds = 0;
-        if (!double.IsFinite(x) || !double.IsFinite(y) || x < 0 || y < 0 || x > limits.Width || y > limits.Height)
-            throw new FormatException("起始工作坐标超出工作区域");
+        static void CheckedAxis(int line, string axis, double value, double maximum)
+        {
+            const double tolerance = .00001;
+            if (value >= -tolerance && value <= maximum + tolerance) return;
+            string point = line == 0 ? "起始工作坐标" : $"第 {line} 行";
+            if (!double.IsFinite(value)) throw new FormatException($"{point} {axis} 坐标无效");
+            if (value < -tolerance || value > maximum + tolerance)
+            {
+                double excess = value < 0 ? -value : value - maximum;
+                throw new FormatException($"{point} {axis}={value:0.#####} mm，范围 0–{maximum:0.###} mm，超出 {excess:0.#####} mm");
+            }
+        }
+        CheckedAxis(0, "X", x, limits.Width);
+        CheckedAxis(0, "Y", y, limits.Height);
         double minX = x, minY = y, maxX = x, maxY = y;
         bool absolute = true, unitsKnown = false, distanceKnown = false, enabled = false, emits = false;
         int motion = 0; bool laserInitialized = false, motionKnown = false;
+        int lineNumber = 0;
         foreach (var raw in content.Replace("\r", "").Split('\n'))
         {
+            lineNumber++;
             var clean = new StringBuilder(); bool comment = false;
             foreach (var c in raw.ToUpperInvariant())
             {
@@ -80,7 +94,8 @@ public static partial class GcodeProgram
                 if (!unitsKnown || !distanceKnown) throw new FormatException("移动前必须声明 G20/G21 与 G90/G91");
                 double nx = words.TryGetValue('X', out var vx) ? (absolute ? 0 : x) + vx * scale : x;
                 double ny = words.TryGetValue('Y', out var vy) ? (absolute ? 0 : y) + vy * scale : y;
-                if (nx < -0.00001 || ny < -0.00001 || nx > limits.Width + 0.00001 || ny > limits.Height + 0.00001) throw new FormatException("路径超出工作区域");
+                CheckedAxis(lineNumber, "X", nx, limits.Width);
+                CheckedAxis(lineNumber, "Y", ny, limits.Height);
                 if (motion == 1 && feed <= 0) throw new FormatException("G1 移动缺少进给速度");
                 var activePower = motion == 1 && enabled ? power : 0;
                 emits |= activePower > 0;

@@ -75,7 +75,7 @@ public sealed partial class DemoTransport : IByteTransport
         {
             input.Dequeue(); buffered -= line.Length + 1;
             if (line == "$I") { Emit("[VER:1.1h:DEMO]"); Emit("[OPT:V,15,128]"); }
-            else if (line == "$$") { Emit("$30=1000"); Emit("$32=1"); Emit("$22=0"); }
+            else if (line == "$$") { Emit("$13=0"); Emit("$30=1000"); Emit("$32=1"); Emit("$22=0"); }
             else if (line == "$G") Emit("[GC: G0 G54 G17 G21 G90 G94 M5]");
             else if (line == "$X") { alarm = false; held = false; }
             else if (alarm) { Emit("error:9"); continue; }

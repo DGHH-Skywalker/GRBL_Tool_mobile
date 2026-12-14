@@ -123,7 +123,7 @@ public sealed class SessionWorkflowTests
             {
                 "?"=>"<Idle|WPos:0,0,0>\n",
                 "$I\n"=>"[VER:1.1h]\nok\n",
-                "$$\n"=>"$30=1000\n$32=1\nok\n",
+                "$$\n"=>"$13=0\n$30=1000\n$32=1\nok\n",
                 "$G\n"=>"[GC: G0 G54 G17 G21 G90 G94 M5]\nok\n",
                 "!"=>"<Hold:0|WPos:0,0,0>\n",
                 _=>"ok\n"

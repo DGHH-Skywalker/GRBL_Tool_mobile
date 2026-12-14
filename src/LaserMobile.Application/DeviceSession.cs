@@ -21,7 +21,8 @@ public sealed class DeviceSession : IAsyncDisposable
     private readonly Queue<string> events = new();
     private DateTimeOffset? querySent;
     private bool autoConfigure;
-    private double reportScale = 1;
+    private DateTimeOffset lastQueryTimeout;
+    private double reportScale = double.NaN;
     private readonly Queue<string> logs = new();
     private Task reader = Task.CompletedTask, ticker = Task.CompletedTask;
     private JobSender? sender;
@@ -91,8 +92,10 @@ public sealed class DeviceSession : IAsyncDisposable
                         AddLog("< " + response);
                         if (response is Message fragment && fragment.Text.EndsWith('>'))
                         {
+                            controlRevision++;
                             Trace("Malformed status tail", true);
-                            wpos = null;
+                            wpos = mpos = null;
+                            position = "坐标待同步";
                         }
                         if (response is Welcome welcome)
                         {
@@ -129,6 +132,7 @@ public sealed class DeviceSession : IAsyncDisposable
                         }
                         if (response is Status status)
                         {
+                            if (Now - lastStatus > TimeSpan.FromSeconds(2)) controlRevision++;
                             querySent = null;
                             if (machine == "Idle" && status.State != "Idle") controlRevision++;
                             machine = status.State; lastStatus = Now;
@@ -200,7 +204,11 @@ public sealed class DeviceSession : IAsyncDisposable
                     }
                     else if (querySent is null || Now - querySent.Value >= TimeSpan.FromMilliseconds(600))
                     {
-                        if (querySent is not null) Trace("Status query timeout", true);
+                        if (querySent is not null && Now - lastQueryTimeout > TimeSpan.FromSeconds(5))
+                        {
+                            Trace("Status query timeout", true);
+                            lastQueryTimeout = Now;
+                        }
                         await Write("?");
                         querySent = Now;
                     }
@@ -227,6 +235,8 @@ public sealed class DeviceSession : IAsyncDisposable
     private async Task BeginConfiguration()
     {
         autoConfigure = false;
+        reportScale = double.NaN;
+        mpos = wpos = wco = null;
         error = null;
         InvalidateConfiguration(); configurationRequested = true; maxPower = null; laserMode = false; standardFrame = false; management.Enqueue("$I"); management.Enqueue("$$"); management.Enqueue("$G"); await SendManagement();
         Publish();
@@ -262,13 +272,16 @@ public sealed class DeviceSession : IAsyncDisposable
     public Task Jog(double x, double y, double step, double feed) => UnderGate(async () =>
     {
         RequireIdle();
+        if (!Snapshot.CanPosition) throw new InvalidOperationException("等待最新位置");
         if (!double.IsFinite(step) || step is <= 0 or > 10 || !double.IsFinite(feed) || feed is <= 0 or > 1200 || Math.Abs(x) + Math.Abs(y) != 1) throw new ArgumentException("点动参数超限");
         armed = false; controlRevision++; pending = "jog"; commandDeadline = Now + TimeSpan.FromSeconds(5);
         await Write(FormattableString.Invariant($"$J=G91 G21 X{x * step:0.###} Y{y * step:0.###} F{feed:0.###}\n"));
     });
     public Task SetOrigin() => UnderGate(async () =>
     {
-        RequireIdle(); armed = false; controlRevision++; wpos = wco = null; pending = "origin"; commandDeadline = Now + TimeSpan.FromSeconds(5);
+        RequireIdle();
+        if (!standardFrame || mpos is null && wpos is null) throw new InvalidOperationException("请先同步工作模式和坐标");
+        armed = false; controlRevision++; wpos = wco = null; pending = "origin"; commandDeadline = Now + TimeSpan.FromSeconds(5);
         await Write("G10 L20 P1 X0 Y0\n");
     });
     private void InvalidateConfiguration()
@@ -411,6 +424,7 @@ public sealed class DeviceSession : IAsyncDisposable
         if (sender is { IsTerminal: false }) return "任务进行中";
         if (lastStatus <= lastManagementReply) return "等待最新坐标";
         if (!configurationRequested) return "等待读取配置";
+        if (!double.IsFinite(reportScale)) return "缺少坐标单位 $13";
         if (!standardFrame) return "请核对工作模式";
         if (!configurationComplete) return "固件或功率配置不完整";
         if (wpos is null) return "等待工作坐标或偏移量";
@@ -429,7 +443,11 @@ public sealed class DeviceSession : IAsyncDisposable
             && configurationComplete && standardFrame && wpos is not null && lastStatus >= configurationCompletedAt,
             WorkX = located ? wpos?[0] : null, WorkY = located ? wpos?[1] : null, ReceiveBufferBytes = receiveBufferBytes });
     }
-    public Task DeviceDetached() => Fail("USB 设备已移除");
+    public async Task DeviceDetached()
+    {
+        try { await Fail("USB 设备已移除"); }
+        catch (ObjectDisposedException) when (disposed) { }
+    }
 
     private async Task Fail(string reason)
     {
@@ -452,10 +470,22 @@ public sealed class DeviceSession : IAsyncDisposable
         Publish();
         try
         {
-            if (sender is not null) store.Save(sender.Snapshot);
+            if (sender is not null)
+            {
+                foreach (var hold in sender.DrainWrites())
+                {
+                    try { await transport.WriteAsync(Encoding.ASCII.GetBytes(hold), CancellationToken.None); }
+                    catch (Exception ex) { Trace("Hold delivery unknown: " + ex.Message, true); }
+                }
+                store.Save(sender.Snapshot);
+            }
         }
-        finally { await transport.DisposeAsync(); }
+        finally { await CloseTransport(); }
     }
+
+    private int transportClosed;
+    private ValueTask CloseTransport() => Interlocked.Exchange(ref transportClosed, 1) == 0
+        ? transport.DisposeAsync() : ValueTask.CompletedTask;
 
     public async ValueTask DisposeAsync()
     {
@@ -471,7 +501,7 @@ public sealed class DeviceSession : IAsyncDisposable
             stop.Cancel();
         }
         finally { gate.Release(); }
-        await transport.DisposeAsync();
+        await CloseTransport();
         await Task.WhenAll(reader, ticker);
         if (sender is { IsTerminal: false }) { sender.TransportLost(); store.Save(sender.Snapshot); }
         connection = "Disconnected"; Publish(); stop.Dispose(); gate.Dispose();

@@ -432,6 +432,11 @@ try:
     wait("GRBL-demo.nc")
     assert find("图像调整") is None
     screenshot("02a-home-file-shortcut")
+    assert find("确认就绪") is None
+    tap("范围预跑")
+    wait("确认范围预跑")
+    no_scroll()
+    tap("返回")
     tap("导航 · 加工")
     tap("开始加工")
     wait("操作确认")
