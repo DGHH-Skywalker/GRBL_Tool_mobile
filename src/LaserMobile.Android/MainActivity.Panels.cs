@@ -34,7 +34,7 @@ public sealed partial class MainActivity
         screen.Background = Card(24);
         screen.SetPadding(Dp(dialog ? 16 : 18), Dp(12), Dp(dialog ? 16 : 18), Dp(12));
         var layout = new FrameLayout.LayoutParams(-1, dialog ? -2 : -1, GravityFlags.Center)
-        { LeftMargin = Dp(dialog ? 18 : 16), RightMargin = Dp(dialog ? 18 : 16) };
+        { LeftMargin = Dp(dialog ? 27 : 16), RightMargin = Dp(dialog ? 27 : 16) };
         appPanel.AddView(screen, layout);
         var heading = Label(screen, title, dialog ? 20 : 24, 2);
         heading.Gravity = GravityFlags.Center;
@@ -45,7 +45,7 @@ public sealed partial class MainActivity
             panelBack = new PanelBack(ClosePanel);
             OnBackInvokedDispatcher!.RegisterOnBackInvokedCallback(0, panelBack);
         }
-        Reveal(screen);
+        Reveal(screen, 240, dialog: true);
         return screen;
     }
     private void ClosePanel()
@@ -252,7 +252,7 @@ public sealed partial class MainActivity
         noticeError = error;
         noticeDeadline = SystemClock.ElapsedRealtime() + 8000;
         RefreshStatus();
-        if (statusBar.Visibility == ViewStates.Visible) Reveal(statusBar);
+        if (statusBar.Visibility == ViewStates.Visible) Reveal(statusBar, 200);
     }
 
     private string? CurrentFailure()

@@ -485,6 +485,7 @@ try:
     tap("确认开始加工")
     tap("暂停")
     wait("已暂停")
+    wait("演示\n已暂停", exact=True)
     no_scroll()
     screenshot("03-paused-fixed-controls")
     tap("继续")
@@ -666,7 +667,15 @@ try:
     for page in ("设备连接", "图像处理", "加工", "软件设置"):
         tap("导航 · " + page)
         no_scroll()
+        if page == "加工":
+            wait("输入已变化")
+            assert find("已完成", exact=False) is None
         screenshot("09-compact-" + page)
+    tap("存储管理")
+    wait("算法缩略图")
+    tap("清除缩略图缓存")
+    wait("算法缩略图 · 0 张")
+    tap("返回")
     adb("shell", "dumpsys", "gfxinfo", APP, "reset")
     recording = subprocess.Popen(["adb", "shell", "screenrecord", "--time-limit", "12", "/sdcard/grbl-transitions.mp4"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     for page in ("图像处理", "设备连接", "加工", "软件设置", "设备连接"):

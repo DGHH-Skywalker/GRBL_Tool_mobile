@@ -7,13 +7,14 @@ public sealed partial class MainActivity
     private bool MotionEnabled => visible && !ReduceMotion &&
         Settings.Global.GetFloat(ContentResolver, Settings.Global.AnimatorDurationScale, 1) != 0;
 
-    private void Reveal(View view)
+    private void Reveal(View view, int millis = 180, bool dialog = false)
     {
         ResetMotion(view);
         if (!MotionEnabled) return;
         view.Alpha = .35f;
-        view.TranslationY = Dp(6);
-        view.Animate()?.Alpha(1)?.TranslationY(0)?.SetDuration(180)
+        view.TranslationY = dialog ? 0 : Dp(6);
+        if (dialog) view.ScaleX = view.ScaleY = .96f;
+        view.Animate()?.Alpha(1)?.TranslationY(0)?.ScaleX(1)?.ScaleY(1)?.SetDuration(millis)
             ?.SetInterpolator(new DecelerateInterpolator(1.6f))?.Start();
     }
 
@@ -31,7 +32,7 @@ public sealed partial class MainActivity
             }
             bool pressed = action == MotionEventActions.Down;
             float scale = pressed ? .975f : 1;
-            view.Animate()?.ScaleX(scale)?.ScaleY(scale)?.SetDuration(pressed ? 75 : 145)
+            view.Animate()?.ScaleX(scale)?.ScaleY(scale)?.SetDuration(pressed ? 80 : 120)
                 ?.SetInterpolator(new DecelerateInterpolator())?.Start();
         };
     }

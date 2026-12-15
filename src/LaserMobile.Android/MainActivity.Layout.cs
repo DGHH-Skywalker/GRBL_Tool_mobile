@@ -82,7 +82,7 @@ public sealed partial class MainActivity
         root.RequestApplyInsets();
         ShowPage(Math.Clamp(savedInstanceState?.GetInt("currentPage", ProcessPage) ?? ProcessPage, 0, SettingsPage));
         root.RequestFocus();
-        if (Guid.TryParse(preferences.GetString("selectedJob", ""), out var savedId)) _ = RestoreSaved(savedId);
+        if (!RestoreConfigurationDraft() && Guid.TryParse(preferences.GetString("selectedJob", ""), out var savedId)) _ = RestoreSaved(savedId);
     }
     private sealed class AppInsets(MainActivity activity) : Java.Lang.Object, View.IOnApplyWindowInsetsListener
     {
@@ -138,7 +138,7 @@ public sealed partial class MainActivity
     private Button Button(LinearLayout parent, string text, Func<Task> action, bool lockWhileRunning = true, bool primary = false)
     {
         var button = new Button(this) { Text = text, ContentDescription = text, TextSize = 13, Ellipsize = TextUtils.TruncateAt.End }; button.SetMaxLines(1);
-        StyleButton(button, primary || text is "体验完整演示" or "开始加工" or "生成任务" or "授权并连接"); button.SetMinHeight(Dp(48));
+        StyleButton(button, primary || text is "开始加工" or "生成任务" or "授权并连接"); button.SetMinHeight(Dp(48));
         BindPressMotion(button);
         var layout = new LinearLayout.LayoutParams(parent.Orientation == Orientation.Horizontal ? 0 : -1, Dp(48), parent.Orientation == Orientation.Horizontal ? 1 : 0);
         layout.SetMargins(Dp(2), Dp(3), Dp(2), Dp(3)); parent.AddView(button, layout);
@@ -183,7 +183,7 @@ public sealed partial class MainActivity
             pages[i].Visibility = i == index ? ViewStates.Visible : ViewStates.Gone;
         }
         foreach (var (destination, button) in dockButtons) SetDockSelection(button, destination == index);
-        if (changed) Reveal(pages[index]);
+        if (changed) { notice = null; noticeError = false; RefreshStatus(); Reveal(pages[index], 220); }
         if (index == HistoryPage)
         {
             if (changed) historyMode(false);
@@ -192,7 +192,7 @@ public sealed partial class MainActivity
     }
     private LinearLayout[] Tabs(LinearLayout parent, string[] titles, out Action<int> select)
     {
-        var row = Row(parent); secondaryBars.Add(row); var buttons = new List<Button>(); var frame = new FrameLayout(this);
+        var row = Row(parent); secondaryBars.Add(row); var buttons = new List<Button>(); var frame = UnclippedFrame();
         parent.AddView(frame, new LinearLayout.LayoutParams(-1, 0, 1)); var panels = new LinearLayout[titles.Length];
         for (int i = 0; i < titles.Length; i++)
         {
@@ -287,7 +287,7 @@ public sealed partial class MainActivity
     private void BuildHistory()
     {
         var page = pages[HistoryPage];
-        AddPageTitle(page, "历史记录", 18);
+        AddPageTitle(page, "历史记录", 27);
         var modes = Row(page);
         var libraryTab = Button(modes, "任务库", () => { historyMode(false); return Task.CompletedTask; });
         var executionTab = Button(modes, "执行记录", () => { historyMode(true); return Task.CompletedTask; });

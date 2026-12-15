@@ -236,6 +236,15 @@ public sealed partial class MainActivity
         processControls.SetPadding(Dp(10), Dp(2), Dp(10), Dp(8));
         previewCard.AddView(processControls, new FrameLayout.LayoutParams(-1, -2, GravityFlags.Bottom));
         previewActions.BringToFront();
+        processControls.LayoutChange += (_, _) =>
+        {
+            if (previewActions.LayoutParameters is FrameLayout.LayoutParams layout &&
+                layout.BottomMargin != processControls.Height)
+            {
+                layout.BottomMargin = processControls.Height;
+                previewActions.LayoutParameters = layout;
+            }
+        };
         executionText = Label(processControls, "", 12, 2);
         jobProgress = new ProgressBar(this, null, Android.Resource.Attribute.ProgressBarStyleHorizontal) { Max = 1000 };
         processControls.AddView(jobProgress, new LinearLayout.LayoutParams(-1, Dp(4)));
@@ -326,6 +335,7 @@ public sealed partial class MainActivity
         Setting(work, "图像与加工参数", "生成方式", _ => { ShowPage(ArtworkPage); artworkTabs(1); });
         Setting(work, "历史记录", "作品与执行", _ => ShowPage(HistoryPage));
 
+        Setting(work, "存储管理", "任务文件与缓存", _ => ShowStorage());
         var info = SettingsGroup(page);
         Setting(info, "设备诊断", "USB 与控制器", _ => { ShowPage(DevicePage); deviceTabs(3); });
         Setting(info, "关于", "1.0.0 Preview 1", _ => ShowPagedText("GRBL Tool Mobile 0.10.0",

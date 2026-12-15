@@ -36,9 +36,9 @@ public sealed partial class MainActivity
             runningPreview = new ToolpathPreview(runningArtwork!.Analysis);
             jobCanvas.Fit();
         }
-        if (!running && runningPreview is not null)
+        if (!running && (runningPreview is not null || runningArtwork is not null))
         {
-            runningPreview.Dispose(); runningPreview = null; runningArtwork = null;
+            runningPreview?.Dispose(); runningPreview = null; runningArtwork = null;
             jobCanvas.Fit();
         }
         var title = ui.Active ? running ? runningArtwork!.Name : "当前执行任务" : source?.Name ?? "尚未导入作品";
@@ -53,6 +53,9 @@ public sealed partial class MainActivity
         SetLabel(jobSummary, ui.Active ? StateName(execution?.State) : detail);
         var mode = Services.SimulationService.Current?.Session is null ? "USB" : "演示";
         var link = snapshot?.Connection != "Connected" ? snapshot?.Connection == "Lost" ? "中断" : "未连接"
+            : execution?.State == ExecutionState.Paused ? "已暂停"
+            : execution?.State == ExecutionState.Pausing ? "暂停中"
+            : execution?.State == ExecutionState.Cancelling ? "取消中"
             : ui.Active ? "执行中" : snapshot.CanArm ? "已就绪" : snapshot.Machine switch
             {
                 "Alarm" => "报警", "Jog" => "定位中", "Idle" => "已连接", _ => "同步中"

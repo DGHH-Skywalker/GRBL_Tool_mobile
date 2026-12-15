@@ -214,7 +214,10 @@ public sealed partial class MainActivity
         }
         catch (Exception e)
         {
-            if (!IsDestroyed) { artwork.Text = previous; ShowError(e is System.Xml.XmlException or System.Text.Json.JsonException ? "文档内容无效，请检查所选文件" : e.Message); }
+            if (!IsDestroyed) { artwork.Text = previous;
+                ShowError(e.Message.StartsWith("文件内容无效", StringComparison.Ordinal)
+                    ? "文件内容无效，请选择受支持的图片、SVG 或 G-code"
+                    : e is System.Xml.XmlException or System.Text.Json.JsonException ? "文档内容无效，请检查所选文件" : e.Message); }
         }
         finally
         {
