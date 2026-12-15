@@ -1,4 +1,4 @@
-name: Downloadable 0.10.0 preview preview
+name: Downloadable 0.10.0 Preview 1 build 16
 on: workflow_dispatch
 permissions:
   actions: read
@@ -9,20 +9,20 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
-      SHA: 68e7bdcccaeb1455ec5c699ab73c605007c9a240
-      APK: GRBL-Tool-Mobile-0.10.0.apk
+      SHA: 6fa800333923ae1f15c3bf02b15655634e818e1d
+      APK: GRBL-Tool-Mobile-0.10.0-b16.apk
     steps:
       - uses: actions/download-artifact@v4
         with:
           name: android-apk
-          run-id: 49552388504
+          run-id: 49676193037
           github-token: ${{ github.token }}
       - run: |
           set -euo pipefail
-          gh api repos/$GH_REPO/actions/runs/49552388504/jobs | jq -e --arg sha "$SHA" '[.jobs[]|select(.head_sha==$sha and (.name=="core" or .name=="android") and .conclusion=="success")]|length==2'
-          gh api repos/$GH_REPO/actions/runs/49552388504 | jq -e --arg sha "$SHA" '.conclusion=="success" and .head_sha==$sha'
+          gh api repos/$GH_REPO/actions/runs/49676193037/jobs | jq -e --arg sha "$SHA" '[.jobs[]|select(.head_sha==$sha and (.name=="core" or .name=="android") and .conclusion=="success")]|length==2'
+          gh api repos/$GH_REPO/actions/runs/49676193037 | jq -e --arg sha "$SHA" '.head_sha==$sha and .event=="push" and .head_branch=="main"'
           sha256sum -c SHA256SUMS.txt
           mv *-Signed.apk "$APK"
           sha256sum "$APK" > SHA256SUMS.txt
           cat SHA256SUMS.txt
-          gh release create v0.10.0-preview1 "$APK" SHA256SUMS.txt --target "$SHA" --prerelease --title 'GRBL Tool Mobile 0.10.0 (1.0.0 Preview 1)' --notes 'HarmonyOS Design 界面更新，改进定位、任务反馈和算法预览。144 项核心测试、Android API 35 模拟器回归和签名验证通过。Android 10 以上 ARM64 / x86_64，沿用 0.9.1 签名。尚待真机验证。'
+          gh release create v0.10.0-preview1-b16 "$APK" SHA256SUMS.txt --target "$SHA" --prerelease --title 'GRBL Tool Mobile 0.10.0 (1.0.0 Preview 1 · Build 16)' --notes '改进定位、任务反馈和算法预览。修复字号变化导致草稿丢失，新增存储管理。144 项核心测试和签名验证通过，模拟器回归结果单独记录。Android 10 以上 ARM64 / x86_64，沿用 0.9.1 签名。尚待真机验证。'
