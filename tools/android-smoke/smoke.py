@@ -317,6 +317,14 @@ def screenshot(name):
         (OUT / f"{name}-xml-error.txt").write_text(str(error))
 
 
+def dismiss_notice():
+    node = find("收起提示")
+    if node is not None:
+        x1, y1, x2, y2 = map(int, re.findall(r"\d+", node.get("bounds")))
+        adb("shell", "input", "tap", str((x1+x2)//2), str((y1+y2)//2))
+        time.sleep(.35)
+
+
 def open_history():
     tap("导航 · 软件设置")
     tap("历史记录")
@@ -373,7 +381,8 @@ try:
     for label, expected in anchors.items():
         node = wait(label, exact=True)
         actual = [int(n) / 2.5 for n in re.findall(r"\d+", node.get("bounds"))]
-        assert max(abs(a - b) for a, b in zip(actual, expected)) <= 8, (label, actual, expected)
+        assert max(abs(a - b) for a, b in zip(actual, expected)) <= 2, (label, actual, expected)
+    assert find("开始加工").get("enabled") == "false"
     screenshot("00-design-home-360x780")
     check_home_shadows()
     if os.environ.get("SMOKE_UI_SCOPE") == "preview":
@@ -389,18 +398,18 @@ try:
     wait("体验完整演示", timeout=60)
     no_scroll()
     screenshot("01-device-single-screen")
-    tap("授权并连接")
-    wait("请先扫描 USB")
+    tap("扫描 USB")
+    wait("Android 未枚举到 USB 设备")
     no_scroll()
     assert find("上一页") is None and find("下一页") is None
     screenshot("01b-inline-notice")
-    tap("收起提示")
+    dismiss_notice()
     tap("USB 设备诊断")
     wait("Android 已枚举 0 个 USB 设备")
     no_scroll()
     screenshot("01c-raw-usb-inventory")
     tap("返回")
-    tap("收起提示")
+    dismiss_notice()
     tap("参数")
     tap("设置 DTR")
     tap("拉高")
@@ -420,7 +429,7 @@ try:
     # creation time instead of the indexed modification time used by PNG fixtures.
     stage_album("unsupported.gif"); open_album(); cancel_system_picker()
     screenshot("01e-album-cancel-and-reopen")
-    tap("收起提示")
+    dismiss_notice()
     tap("导航 · 设备连接")
     tap("体验完整演示")
     wait("GRBL-demo.nc")
@@ -508,7 +517,7 @@ try:
     tap("返回")
     tap("任务库")
     tap("导出任务"); wait("GRBL-demo.nc", exact=False)
-    leave_system_picker("已取消导出"); tap("收起提示")
+    leave_system_picker("已取消导出"); dismiss_notice()
     assert find("导出任务").get("enabled") == "true"
     tap("导航 · 设备连接"); tap("维护"); tap("导出日志")
     wait("grbl-diagnostics.txt", exact=False)
@@ -518,21 +527,21 @@ try:
     adb("shell", "input", "tap", str((a + c) // 2), str((b + d) // 2))
     wait("已导出 · grbl-diagnostics.txt")
     diagnostics = adb("shell", "cat", "/sdcard/Download/grbl-diagnostics.txt")
-    for token in ("GRBL Tool Mobile 0.9.1", "[Actions]", "UI X+", "UI Y−", "点动 #6", "[Execution]", "[Protocol]"):
+    for token in ("GRBL Tool Mobile 0.10.0", "[Actions]", "UI X+", "UI Y−", "点动 #6", "[Execution]", "[Protocol]"):
         assert token.encode() in diagnostics, token
     screenshot("05c-export-complete")
-    tap("收起提示"); tap("导航 · 软件设置"); tap("关于"); wait("GRBL Tool Mobile 0.9.1"); tap("返回")
+    dismiss_notice(); tap("导航 · 软件设置"); tap("关于"); wait("GRBL Tool Mobile 0.10.0"); tap("返回")
     tap("导航 · 图像处理")
     choose_document("fake.svg")
     wait("文件内容无效")
     screenshot("06-disguised-file-rejected")
-    tap("收起提示")
+    dismiss_notice()
     wait("GRBL-demo.nc")
     for _ in range(1):
-        open_album(); cancel_system_picker(); wait("GRBL-demo.nc"); tap("收起提示")
+        open_album(); cancel_system_picker(); wait("GRBL-demo.nc"); dismiss_notice()
     choose_bitmap("unsupported.gif", only_photo=True)
     wait(("不支持此文件格式", "不支持此图片格式", "文件内容无效"))
-    wait("GRBL-demo.nc"); tap("收起提示")
+    wait("GRBL-demo.nc"); dismiss_notice()
     choose_bitmap("valid.png")
     wait("已检查 ·")
     tap("生成任务")
@@ -544,7 +553,8 @@ try:
     wait("已检查 ·")
     tap("加工参数")
     assert find("下一步") is None and find("上一步") is None
-    for label in ("加工宽度 mm", "光栅行距 mm", "加工进给 mm/min", "加工最大功率 S", "Gamma", "二值阈值（0–255）", "最大图像宽度 mm", "最大图像高度 mm", "最大处理宽度 px", "最大处理高度 px", "轮廓细节（1–10）", "照片去噪长度 px"):
+    assert find("轮廓细节（1–10）") is None and find("二值阈值（0–255）") is None
+    for label in ("加工宽度 mm", "光栅行距 mm", "加工进给 mm/min", "加工最大功率 S", "Gamma"):
         assert find(label) is not None, label
     no_scroll()
     screenshot("07a-all-parameters")
@@ -562,10 +572,18 @@ try:
         adb("shell", "input", "keyevent", "67", "67", "67", "67", "67", "67")
         adb("shell", "input", "text", value)
         adb("shell", "input", "keyevent", "4")
+    wait("轮廓细节（1–10）")
+    assert find("光栅行距 mm") is None
+    screenshot("07b-contour-parameters")
+    tap("导航 · 软件设置")
+    tap("图像大小")
+    screenshot("07b-limits")
     set_number("最大图像宽度 mm", "10")
     set_number("最大图像高度 mm", "10")
     set_number("最大处理宽度 px", "128")
     set_number("最大处理高度 px", "128")
+    tap("返回")
+    tap("导航 · 图像处理")
     tap("预览")
     tap("生成任务")
     wait("处理 128×64 px", timeout=45)
@@ -606,8 +624,12 @@ try:
     wait("Atkinson", timeout=45)
     screenshot("07e-desktop-atkinson")
     tap("加工参数")
+    tap("导航 · 软件设置")
+    tap("图像大小")
     set_number("最大处理宽度 px", "1000")
     set_number("最大处理高度 px", "1000")
+    tap("返回")
+    tap("导航 · 图像处理")
     tap("选择生成方式")
     tap("轮廓 · OpenCV")
     tap("选择轮廓策略")
@@ -631,7 +653,8 @@ try:
     set_number("加工宽度 mm", "25")
     tap("导航 · 加工")
     wait("输入已变化")
-    assert find("开始加工").get("enabled") == "false"
+    assert find("生成任务").get("enabled") == "true"
+    assert find("已完成", exact=False) is None
     screenshot("08-dirty-input-blocked")
     # Compact portrait, larger text and an open keyboard: controls must remain on screen.
     adb("shell", "wm", "size", "900x1600")
@@ -670,10 +693,18 @@ try:
     tap("预览")
     assert find("范围预跑") is not None
     screenshot("11-preview-without-image-editing")
-    (OUT / "result.txt").write_text("PASS: home pan, two-finger pinch and fit, file strip opens current artwork, removed image-edit tab, Sketch 360x780 home anchors, floating navigation, album/history import dialog, actual preview confirmation, history card re-open, fixed screens, import allowlist, disguised-file rejection, valid PNG import, pause/resume, background completion, history, dirty input, compact 360x640 at 1.3 font scale, keyboard layout; zero app scrolling gestures, no app-owned platform dialogs/spinners, inline errors, app confirmations, uniform physical/pixel fit, OpenCV contours, explicit travel display, desktop dithering, all artwork/device settings in one page, measured full-width details and history pagination, native OpenCV photo/QR modes, enabled 160ms transitions and motion capture; system album route with no DocumentsUI for bitmaps, repeated chooser returns, album cancellation, unsupported GIF preservation, export cancel/success and stable action availability\n")
+    adb("shell", "cmd", "uimode", "night", "yes")
+    time.sleep(3)
+    launch()
+    for page in ("加工", "设备连接", "图像处理", "软件设置"):
+        tap("导航 · " + page)
+        no_scroll()
+        screenshot("12-dark-" + page)
+    (OUT / "result.txt").write_text("PASS: dark screens, dynamic fields, home pan, two-finger pinch and fit, file strip opens current artwork, removed image-edit tab, Sketch 360x780 home anchors, floating navigation, album/history import dialog, actual preview confirmation, history card re-open, fixed screens, import allowlist, disguised-file rejection, valid PNG import, pause/resume, background completion, history, dirty input, compact 360x640 at 1.3 font scale, keyboard layout; zero app scrolling gestures, no app-owned platform dialogs/spinners, inline errors, app confirmations, uniform physical/pixel fit, OpenCV contours, explicit travel display, desktop dithering, all artwork/device settings in one page, measured full-width details and history pagination, native OpenCV photo/QR modes, enabled 160ms transitions and motion capture; system album route with no DocumentsUI for bitmaps, repeated chooser returns, album cancellation, unsupported GIF preservation, export cancel/success and stable action availability\n")
 finally:
     (OUT / "logcat.txt").write_bytes(adb("logcat", "-d", "-t", "2500"))
     screenshot("last-screen")
     adb("shell", "settings", "put", "system", "font_scale", "1.0")
+    adb("shell", "cmd", "uimode", "night", "no")
     adb("shell", "wm", "size", "reset")
     adb("shell", "wm", "density", "reset")

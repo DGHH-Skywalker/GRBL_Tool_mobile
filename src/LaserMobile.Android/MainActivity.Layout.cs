@@ -60,7 +60,6 @@ public sealed partial class MainActivity
 #pragma warning restore CA1422
         contourProfile = (ContourProfile)Math.Clamp(preferences.GetInt("contourProfile", 0), 0, 3);
         generationMode = (GenerationMode)Math.Clamp(preferences.GetInt("generationMode", 0), 0, AlgorithmNames.Length - 1);
-        BuildNotice();
         var body = UnclippedFrame();
         root.AddView(body, new LinearLayout.LayoutParams(-1, 0, 1));
         for (int i = 0; i <= SettingsPage; i++)
@@ -71,6 +70,7 @@ public sealed partial class MainActivity
             pages.Add(page);
         }
         appPanel = new FrameLayout(this) { Visibility = ViewStates.Gone };
+        BuildNotice(windowContent);
         windowContent.AddView(appPanel, new FrameLayout.LayoutParams(-1, -1));
         BuildDevice();
         BuildArtwork();
@@ -139,6 +139,7 @@ public sealed partial class MainActivity
     {
         var button = new Button(this) { Text = text, ContentDescription = text, TextSize = 13, Ellipsize = TextUtils.TruncateAt.End }; button.SetMaxLines(1);
         StyleButton(button, primary || text is "体验完整演示" or "开始加工" or "生成任务" or "授权并连接"); button.SetMinHeight(Dp(48));
+        BindPressMotion(button);
         var layout = new LinearLayout.LayoutParams(parent.Orientation == Orientation.Horizontal ? 0 : -1, Dp(48), parent.Orientation == Orientation.Horizontal ? 1 : 0);
         layout.SetMargins(Dp(2), Dp(3), Dp(2), Dp(3)); parent.AddView(button, layout);
         button.Click += async (_, _) =>
@@ -205,67 +206,46 @@ public sealed partial class MainActivity
     }
     private void BuildDevice()
     {
-        AddPageTitle(pages[DevicePage], "设备连接");
-        var parts = Tabs(pages[DevicePage], ["连接", "定位", "参数", "维护"], out deviceTabs); var p = parts[0];
-        details = Label(p, "USB OTG 直连设备，或体验内置演示", 12, 3);
-        ports = Button(p, "选择 USB 串口", () =>
+        var page = pages[DevicePage];
+        AddPageTitle(page, "设备连接", 12);
+        if (page.GetChildAt(0) is TextView heading)
         {
-            if (devices.Count == 0) ShowError("请先扫描 USB，再选择串口");
-            else Choices("选择串口", devices.Select(d => d.Label).ToArray(), index => { selectedPort = index; ports.Text = devices[index].Label; return Task.CompletedTask; }, selectedPort);
-            return Task.CompletedTask;
-        });
-        var row = Row(p); Button(row, "扫描 USB", Scan); Button(row, "授权并连接", Connect);
-        readConfig = Button(p, "重新读取配置", () => Session().ReadConfiguration());
-        Button(p, "体验完整演示", StartDemo);
-        row = Row(p); Button(row, "USB 设备诊断", ShowUsbInventory); Button(row, "断开连接", DisconnectDevice);
-        p = parts[1];
-        positionText = Label(p, "连接设备后显示工作坐标", 12, 3);
-        var steps = Row(p);
-        jogStep = Number(p, "点动步长 mm（0.1–10）", "1", "jogStep");
-        bool ValidStep() => double.TryParse(jogStep.Text, System.Globalization.NumberStyles.Float,
-            System.Globalization.CultureInfo.InvariantCulture, out var value) && LaserMobile.Grbl.LaserGrblJog.ValidStep(value);
-        if (!ValidStep()) jogStep.Text = "1";
-        var stepError = Label(p, "", 12, 1);
-        stepError.Visibility = ViewStates.Gone;
-        jogStep.TextChanged += (_, _) =>
+            heading.TextSize = 22;
+            heading.LayoutParameters = new LinearLayout.LayoutParams(-1, Dp(48));
+        }
+        var parts = Tabs(page, ["连接", "定位", "参数", "维护"], out deviceTabs);
+        foreach (var panel in parts)
         {
-            stepError.Text = "0.1 至 10 mm，最多三位小数";
-            stepError.Visibility = ValidStep() ? ViewStates.Gone : ViewStates.Visible;
-            UpdateActionAvailability();
-        };
-        foreach (var value in new[] { "0.1", "0.5", "1", "5", "10" })
-            Button(steps, value, () => { jogStep.Text = value; HideKeyboard(); return Task.CompletedTask; });
-        row = Row(p);
-        positioning.Add(Button(row, "X−", () => Session().Jog(-1, 0, Value(jogStep), 300)));
-        positioning.Add(Button(row, "X+", () => Session().Jog(1, 0, Value(jogStep), 300)));
-        row = Row(p);
-        positioning.Add(Button(row, "Y−", () => Session().Jog(0, -1, Value(jogStep), 300)));
-        positioning.Add(Button(row, "Y+", () => Session().Jog(0, 1, Value(jogStep), 300)));
-        row = Row(p);
-        positioning.Add(Button(row, "设为工作零点", async () =>
-        {
-            var session = Session();
-            if (await Ask("工作零点", "将当前位置作为工件 X/Y 零点？") && session == CurrentSession()) await session.SetOrigin();
-        }));
-        cancelJog = Button(row, "取消点动", () => Session().CancelJog());
-        row = CompactRow(parts[2]); areaWidth = CompactNumber(row, "区域宽 mm", "工作区域宽度 mm", "40", "areaWidth"); areaHeight = CompactNumber(row, "区域高 mm", "工作区域高度 mm", "40", "areaHeight");
-        row = CompactRow(parts[2]); maxFeed = CompactNumber(row, "进给上限", "进给上限 mm/min", "1200", "maxFeed"); maxPower = CompactNumber(row, "功率上限 S", "功率上限 S（设备 $30）", "1000", "maxPower");
-        row = CompactRow(parts[2]); baud = CompactNumber(row, "波特率", "波特率", "115200", "baud");
+            panel.SetClipChildren(false);
+            panel.SetClipToPadding(false);
+        }
+        BuildConnectionCard(parts[0]);
+        BuildPositionCard(parts[1]);
+        var limitsCard = DeviceCard(parts[2], "工作区与加工上限");
+        var usbCard = DeviceCard(parts[2], "USB · 下次连接生效");
+        var row = CompactRow(limitsCard); areaWidth = CompactNumber(row, "区域宽 mm", "工作区域宽度 mm", "40", "areaWidth"); areaHeight = CompactNumber(row, "区域高 mm", "工作区域高度 mm", "40", "areaHeight");
+        row = CompactRow(limitsCard); maxFeed = CompactNumber(row, "进给上限", "进给上限 mm/min", "1200", "maxFeed"); maxPower = CompactNumber(row, "功率上限 S", "功率上限 S（设备 $30）", "1000", "maxPower");
+        row = CompactRow(usbCard); baud = CompactNumber(row, "波特率", "波特率", "115200", "baud");
         var usbSettings = ReadUsbSettings();
         readStrategyButton = Button(row, ReadStrategyName(usbSettings.ReadStrategy), () => { ChooseReadStrategy(); return Task.CompletedTask; });
         readStrategyButton.ContentDescription = "USB 读取策略";
-        row = Row(parts[2]);
+        row = Row(usbCard);
         dtrButton = Button(row, "DTR · " + LineName(usbSettings.Dtr), () => { ChooseLine(true); return Task.CompletedTask; }); dtrButton.ContentDescription = "设置 DTR";
         rtsButton = Button(row, "RTS · " + LineName(usbSettings.Rts), () => { ChooseLine(false); return Task.CompletedTask; }); rtsButton.ContentDescription = "设置 RTS";
         Button(parts[2], "导入设备配置 JSON", () => OpenPicker(ImportSource.DeviceProfile));
-        p = parts[3]; Label(p, "设备维护", 12, 1);
+        maintenanceState = Label(parts[3], "", 14, 1);
+        maintenanceState.Typeface = MediumFont;
+        var p = hardwareGroup = DeviceCard(parts[3], "设备维护");
         row = Row(p); Button(row, "硬件回零", async () => { if (await Ask("回零", "确认回零开关、方向与设备 $22=1 配置？")) await Session().Home(true); }); Button(row, "报警解锁", async () => { if (await Ask("解锁", "确认已处理报警原因并检查位置？")) await Session().Unlock(true); });
         row = Row(p); Button(row, "选择工作模式", () => Session().SelectStandardFrame()); Button(row, "软件复位", async () => { if (await Ask("软件复位", "清除控制器队列并重新读取配置？")) await Session().ResetController(true); });
-        Label(p, "演示与诊断", 12, 1);
+        p = simulationGroup = DeviceCard(parts[3], "演示故障模拟");
         row = Row(p); Button(row, "模拟报警", () => { Demo().InjectAlarm(); return Task.CompletedTask; }); Button(row, "模拟复位", () => { Demo().InjectReset(); return Task.CompletedTask; });
-        row = Row(p); Button(row, "模拟断线", () => { Demo().InjectDisconnect(); return Task.CompletedTask; }); Button(row, "协议日志", () => { ShowPagedText("协议日志", string.Join('\n', Session().Log)); return Task.CompletedTask; });
-        row = Row(p); Button(row, "导出日志", () => ExportDocument(22, "grbl-diagnostics.txt"));
-        Button(row, "关于", () => { ShowPagedText("GRBL Tool Mobile 0.9.1", "界面使用 HarmonyOS Sans SC\nGPL-3.0-or-later\nOpenCV / OpenCvSharp / Sdcb：Apache-2.0\nUSBSerialForAndroid / SkiaSharp / Svg.Skia：MIT\nClipper2：Boost-1.0\nCyotek 抖动：MIT\n源码 github.com/DGHH-Skywalker/GRBL_Tool_mobile"); return Task.CompletedTask; });
+        Button(p, "模拟断线", () => { Demo().InjectDisconnect(); return Task.CompletedTask; });
+        p = DeviceCard(parts[3], "诊断与信息");
+        row = Row(p); sessionLog = Button(row, "协议日志", () => { ShowPagedText("协议日志", string.Join('\n', Session().Log)); return Task.CompletedTask; });
+        Button(row, "导出日志", () => ExportDocument(22, "grbl-diagnostics.txt"));
+        Button(p, "关于", () => { ShowPagedText("GRBL Tool Mobile 0.10.0", "1.0.0 Preview 1\n界面使用 HarmonyOS Sans SC\nGPL-3.0-or-later\nOpenCV / OpenCvSharp / Sdcb：Apache-2.0\nUSBSerialForAndroid / SkiaSharp / Svg.Skia：MIT\nClipper2：Boost-1.0\nCyotek 抖动：MIT\n源码 github.com/DGHH-Skywalker/GRBL_Tool_mobile"); return Task.CompletedTask; });
+        RefreshDeviceUi(CurrentSession()?.Snapshot);
     }
     private async Task DisconnectDevice()
     {
@@ -285,48 +265,45 @@ public sealed partial class MainActivity
         canvas = new PreviewSurface(this, () => HasPreview) { ContentDescription = "加工路径预览" }; frame.AddView(canvas, new FrameLayout.LayoutParams(-1, -1));
         previewHint = new TextView(this) { Text = "路径预览\n导入后生成任务", TextSize = 16, Gravity = GravityFlags.Center }; previewHint.SetTextColor(SecondaryText); frame.AddView(previewHint, new FrameLayout.LayoutParams(-1, -1));
         canvas.PaintSurface += (_, e) => DrawPreview(canvas, e);
-        var row = Row(p); importButton = Button(row, "导入作品", ChooseImport); Button(row, "适合屏幕", () => { canvas.Fit(); return Task.CompletedTask; });
-        showTravel = Check(row, "显示空移", preferences.GetBoolean("showTravel", false)); showTravel.TextSize = 11; showTravel.LayoutParameters = new LinearLayout.LayoutParams(0, Dp(48), 1);
+        var tools = Column();
+        tools.Orientation = Orientation.Horizontal;
+        tools.Background = Surface(CardColor, 22);
+        tools.Elevation = Dp(2);
+        frame.AddView(tools, new FrameLayout.LayoutParams(Dp(202), -2, GravityFlags.Bottom | GravityFlags.Right)
+        { RightMargin = Dp(8), BottomMargin = Dp(8) });
+        Button(tools, "适合屏幕", () => { canvas.Fit(); return Task.CompletedTask; }).TextSize = 11;
+        showTravel = Check(tools, "显示空移", preferences.GetBoolean("showTravel", false));
+        showTravel.TextSize = 11;
+        showTravel.LayoutParameters = new LinearLayout.LayoutParams(0, Dp(48), 1);
         showTravel.CheckedChange += (_, _) => { canvas.Invalidate(); jobCanvas.Invalidate(); };
-        row = Row(p); generateButton = Button(row, "生成任务", async () => { if (converting) conversion?.Cancel(); else await Prepare(); }, lockWhileRunning: false); Button(row, "去加工", () => { ShowPage(ProcessPage); return Task.CompletedTask; });
+        var row = Row(p);
+        importButton = Button(row, "导入作品", ChooseImport);
         frameButton = Button(row, "范围预跑", () => StartSelected(true));
+        row = Row(p);
+        generateButton = Button(row, "生成任务", async () => { if (converting) conversion?.Cancel(); else await Prepare(); }, lockWhileRunning: false);
+        Button(row, "去加工", () => { ShowPage(ProcessPage); return Task.CompletedTask; });
         BuildArtworkForms(parts[1]);
     }
     private void BuildHistory()
     {
         var page = pages[HistoryPage];
-        page.SetPadding(Dp(27), 0, Dp(27), 0);
-        var header = new FrameLayout(this);
-        page.AddView(header, new LinearLayout.LayoutParams(-1, Dp(62)));
-        var titleGroup = Column();
-        header.AddView(titleGroup, new FrameLayout.LayoutParams(-1, -1));
-        AddPageTitle(titleGroup, "历史记录", 0);
-        var modeGroup = Column();
-        header.AddView(modeGroup, new FrameLayout.LayoutParams(Dp(48), -1, GravityFlags.Right | GravityFlags.CenterVertical));
-        bool executionMode = false;
-        var mode = Button(modeGroup, "执行记录", () =>
-        {
-            historyMode(!executionMode);
-            return Task.CompletedTask;
-        });
-        mode.Text = "";
-        mode.Background = TransparentButton();
-        var modeIcon = GetDrawable(Resource.Drawable.ic_history)!.Mutate();
-        modeIcon.SetBounds(0, 0, Dp(24), Dp(24));
-        modeIcon.SetTint(Android.Graphics.Color.ParseColor(ActionColor));
-        mode.SetPadding(Dp(10), 0, 0, 0);
-        mode.SetCompoundDrawables(modeIcon, null, null, null);
-        Gap(page, 5);
+        AddPageTitle(page, "历史记录", 18);
+        var modes = Row(page);
+        var libraryTab = Button(modes, "任务库", () => { historyMode(false); return Task.CompletedTask; });
+        var executionTab = Button(modes, "执行记录", () => { historyMode(true); return Task.CompletedTask; });
+        Gap(page, 6);
         var frame = new FrameLayout(this);
         page.AddView(frame, new LinearLayout.LayoutParams(-1, 0, 1));
         var parts = new[] { Column(), Column() };
         foreach (var part in parts) frame.AddView(part, new FrameLayout.LayoutParams(-1, -1));
         historyMode = execution =>
         {
-            executionMode = execution;
+            libraryTab.Selected = !execution;
+            executionTab.Selected = execution;
+            StyleButton(libraryTab, !execution);
+            StyleButton(executionTab, execution);
             parts[0].Visibility = execution ? ViewStates.Gone : ViewStates.Visible;
             parts[1].Visibility = execution ? ViewStates.Visible : ViewStates.Gone;
-            mode.ContentDescription = execution ? "任务库" : "执行记录";
             ScheduleHistoryRender();
         };
         libraryCards = new LinearLayout(this) { Orientation = Orientation.Vertical }; parts[0].AddView(libraryCards, new LinearLayout.LayoutParams(-1, 0, 1));
@@ -401,7 +378,19 @@ public sealed partial class MainActivity
                 $"{StateName(entry.State)} · {entry.AcknowledgedLines}/{entry.TotalLines} 行", null);
             CompactHistoryAction(Button(card, "执行详情", () =>
             {
-                ShowPagedText("执行详情", $"{entry.JobName}\n{StateName(entry.State)} · {entry.AcknowledgedLines}/{entry.TotalLines} 行\n{entry.StartedAt}\n{entry.Parameters}\n{entry.Hash}\n{entry.Error}");
+                static string Local(string? text) => DateTimeOffset.TryParse(text, out var timestamp)
+                    ? timestamp.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss") : "—";
+                var lines = new List<string>
+                {
+                    entry.JobName ?? "未命名任务",
+                    $"{StateName(entry.State)} · {entry.AcknowledgedLines}/{entry.TotalLines} 行",
+                    $"开始时间  {Local(entry.StartedAt)}",
+                    $"最后更新  {Local(entry.UpdatedAt)}"
+                };
+                if (!string.IsNullOrWhiteSpace(entry.Error)) lines.Add($"异常信息  {entry.Error}");
+                if (!string.IsNullOrWhiteSpace(entry.Parameters)) lines.Add($"加工参数  {entry.Parameters}");
+                if (!string.IsNullOrWhiteSpace(entry.Hash)) lines.Add($"SHA-256\n{entry.Hash}");
+                ShowPagedText("执行详情", string.Join("\n", lines));
                 return Task.CompletedTask;
             }));
         }

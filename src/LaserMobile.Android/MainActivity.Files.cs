@@ -102,7 +102,7 @@ public sealed partial class MainActivity
         {
             await Task.Run(async () =>
             {
-                string content = job is not null ? library.Read(job.Id).Content : "GRBL Tool Mobile 0.9.1\n" + (diagnostics ?? "Disconnected");
+                string content = job is not null ? library.Read(job.Id).Content : "GRBL Tool Mobile 0.10.0 (1.0.0 Preview 1)\n" + (diagnostics ?? "Disconnected");
                 await File.WriteAllTextAsync(file, content, new UTF8Encoding(false));
             });
             if (IsDestroyed) { ClearPendingExport(); return; }

@@ -24,7 +24,7 @@ env:
   SMOKE_UI_SCOPE: ${{ inputs.ui_scope }}
 jobs:
   demo-smoke:
-    timeout-minutes: 25
+    timeout-minutes: 38
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

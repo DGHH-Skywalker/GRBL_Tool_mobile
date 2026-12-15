@@ -1,4 +1,5 @@
 using Android.OS;
+using LaserMobile.Domain;
 using Android.Views;
 using Android.Widget;
 using Android.Text;
@@ -10,7 +11,9 @@ public sealed partial class MainActivity
     private FrameLayout appPanel = null!;
     private LinearLayout statusBar = null!;
     private Button noticeClose = null!;
-    private string? notice;
+    private string? notice, dismissedFailure;
+    private bool noticeError, displayedError;
+    private long noticeDeadline;
     private Action? panelCancelled;
     private Android.Window.IOnBackInvokedCallback? panelBack;
     private int currentPage;
@@ -22,15 +25,16 @@ public sealed partial class MainActivity
         HideKeyboard();
         panelCancelled = cancelled;
         root.ImportantForAccessibility = ImportantForAccessibility.NoHideDescendants;
+        statusBar.Visibility = ViewStates.Gone;
         appPanel.Clickable = true;
         appPanel.Visibility = ViewStates.Visible;
         appPanel.SetBackgroundColor(Android.Graphics.Color.ParseColor(dialog ? "#43000000" : PageColor));
         var screen = Column();
         screen.Clickable = true;
-        screen.Background = Card(20);
+        screen.Background = Card(24);
         screen.SetPadding(Dp(dialog ? 16 : 18), Dp(12), Dp(dialog ? 16 : 18), Dp(12));
         var layout = new FrameLayout.LayoutParams(-1, dialog ? -2 : -1, GravityFlags.Center)
-        { LeftMargin = Dp(dialog ? 27 : 16), RightMargin = Dp(dialog ? 27 : 16) };
+        { LeftMargin = Dp(dialog ? 18 : 16), RightMargin = Dp(dialog ? 18 : 16) };
         appPanel.AddView(screen, layout);
         var heading = Label(screen, title, dialog ? 20 : 24, 2);
         heading.Gravity = GravityFlags.Center;
@@ -58,7 +62,7 @@ public sealed partial class MainActivity
             if (appPanel.GetChildAt(0) is { } child) ResetMotion(child);
             appPanel.RemoveAllViews();
         }
-        if (wasVisible) { for (int i = 0; i < pages.Count; i++) { ResetMotion(pages[i]); pages[i].Visibility = i == currentPage ? ViewStates.Visible : ViewStates.Gone; } Reveal(pages[currentPage]); }
+        if (wasVisible) { for (int i = 0; i < pages.Count; i++) { ResetMotion(pages[i]); pages[i].Visibility = i == currentPage ? ViewStates.Visible : ViewStates.Gone; } }
 
         cancelled?.Invoke();
     }
@@ -82,22 +86,48 @@ public sealed partial class MainActivity
         return completion.Task;
     }
 
-    private Task<bool> ConfirmProcessing(bool frame, LaserMobile.Domain.ProgramAnalysis analysis, string details, Func<bool> current)
+    private Task<bool> ConfirmProcessing(bool frame, ProgramAnalysis analysis, string fileName,
+        SessionSnapshot snapshot, WorkPosition origin, JobLimits limits, Func<bool> current)
     {
         var completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var screen = OpenPanel("操作确认", () => completion.TrySetResult(false), dialog: true);
-        var subtitle = Label(screen, frame ? "请核对预跑范围与现场" : "请核对现场、工作原点与加工参数", 16, 2);
+        var subtitle = Label(screen, frame ? "请核对预跑范围与现场" : "请核对现场、工作原点与加工参数", 13, 2);
+        subtitle.SetTextColor(SecondaryText);
         subtitle.Gravity = GravityFlags.Center;
         Gap(screen, 8);
         var previewView = new SkiaSharp.Views.Android.SKCanvasView(this)
         {
             Background = Surface(QuietColor, 12), ClipToOutline = true, ContentDescription = "实际任务预览"
         };
-        screen.AddView(previewView, new LinearLayout.LayoutParams(-1, Dp(127)));
+        var previewHeight = Math.Clamp((appPanel.Height - appPanel.PaddingTop - appPanel.PaddingBottom - Dp(430)), Dp(72), Dp(136));
+        screen.AddView(previewView, new LinearLayout.LayoutParams(-1, previewHeight));
         previewView.PaintSurface += (_, e) => DrawFit(e.Surface.Canvas, analysis, e.Info.Width, e.Info.Height, Dp(8));
-        var info = Label(screen, details, 12, 12);
-        info.SetTextColor(SecondaryText);
-        info.SetPadding(Dp(4), Dp(6), Dp(4), 0);
+        var file = Label(screen, fileName, 14, 1);
+        file.Typeface = MediumFont;
+        file.Ellipsize = TextUtils.TruncateAt.Middle;
+        file.ContentDescription = fileName;
+        var summary = Column();
+        summary.Background = Surface(QuietColor, 14);
+        summary.SetPadding(Dp(10), Dp(5), Dp(10), Dp(5));
+        screen.AddView(summary, new LinearLayout.LayoutParams(-1, -2));
+        void Detail(string title, string value, int lines = 1)
+        {
+            var row = Row(summary);
+            var key = Label(row, title, 11, 1);
+            key.LayoutParameters = new LinearLayout.LayoutParams(Dp(50), -2);
+            key.SetTextColor(SecondaryText);
+            var description = Label(row, value, 12, lines);
+            description.Gravity = GravityFlags.End;
+            description.LayoutParameters = new LinearLayout.LayoutParams(0, -2, 1);
+        }
+        Detail("起点", $"X {origin.X:0.###} · Y {origin.Y:0.###} mm", 2);
+        Detail("范围", $"X {analysis.MinX:0.###}–{analysis.MaxX:0.###} mm\nY {analysis.MinY:0.###}–{analysis.MaxY:0.###} mm", 2);
+        Detail("工作区", $"{limits.Width:0.##} × {limits.Height:0.##} mm");
+        Detail("参数", analysis.ParameterSummary(snapshot.MaxPower).Replace(" · F ", "\nF ", StringComparison.Ordinal), 3);
+        Detail("上限", $"S {snapshot.MaxPower} · F {limits.MaxFeed}", 2);
+        var duration = TimeSpan.FromSeconds(analysis.EstimatedSeconds);
+        Detail("预计", $"{(int)duration.TotalHours:00}:{duration.Minutes:00}:{duration.Seconds:00} · {analysis.Plan.Lines.Count} 行");
+        Gap(screen, 6);
         var action = AddDialogActions(screen, completion, frame ? "确认范围预跑" : "确认开始加工");
         refreshConfirmation = () =>
         {
@@ -121,6 +151,8 @@ public sealed partial class MainActivity
             completion.TrySetResult(true);
             return Task.CompletedTask;
         }, primary: true);
+        confirm.SetPadding(Dp(4), 0, Dp(4), 0);
+        if (confirm.LayoutParameters is LinearLayout.LayoutParams layout) layout.Weight = 1.45f;
         return confirm;
     }
 
@@ -215,21 +247,56 @@ public sealed partial class MainActivity
     private void ShowNotice(string message, bool error)
     {
         if (IsDestroyed) return;
-        notice = message; statusBar.Visibility = ViewStates.Visible; noticeClose.Visibility = ViewStates.Visible;
-        statusBar.Background = Surface(error ? (Dark ? "#3B301E" : "#FFF1D6") : (CardColor));
-        RefreshStatus(); Reveal(statusBar);
+        if (!error && noticeError && notice is not null) return;
+        notice = message;
+        noticeError = error;
+        noticeDeadline = SystemClock.ElapsedRealtime() + 8000;
+        RefreshStatus();
+        if (statusBar.Visibility == ViewStates.Visible) Reveal(statusBar);
     }
+
+    private string? CurrentFailure()
+    {
+        var snapshot = CurrentSession()?.Snapshot;
+        if (snapshot?.Connection == "Lost") return "连接中断 · " + (snapshot.Error ?? "请重新连接");
+        return snapshot?.Error ?? DeviceExecutionService.Current?.ConnectionError ?? SimulationService.Current?.ConnectionError;
+    }
+
     private void ClearNotice()
     {
-        notice = null; statusBar.Visibility = ViewStates.Gone; noticeClose.Visibility = ViewStates.Gone;
-        statusBar.Background = Surface(CardColor); RefreshStatus();
+        notice = null;
+        noticeError = false;
+        dismissedFailure = CurrentFailure();
+        RefreshStatus();
     }
+
     private void RefreshStatus()
     {
-        var snapshot = CurrentSession()?.Snapshot; string mode = SimulationService.Current?.Session is not null ? "演示设备" : "USB";
-        string connection = snapshot is null ? "未连接 · 可体验完整演示" : $"{mode} · {snapshot.Readiness}";
-        string? failure = snapshot?.Error ?? DeviceExecutionService.Current?.ConnectionError ?? SimulationService.Current?.ConnectionError;
-        SetLabel(status, snapshot?.Connection == "Lost" ? "连接中断 · " + failure : notice ?? failure ?? connection);
-        statusBar.Visibility = notice is not null || failure is not null ? ViewStates.Visible : ViewStates.Gone;
+        if (PanelVisible) { statusBar.Visibility = ViewStates.Gone; return; }
+        if (!noticeError && SystemClock.ElapsedRealtime() >= noticeDeadline) notice = null;
+        var failure = CurrentFailure();
+        if (failure != dismissedFailure) dismissedFailure = null;
+        var activeFailure = failure != dismissedFailure ? failure : null;
+        var message = activeFailure ?? notice;
+        if (message is null)
+        {
+            statusBar.Visibility = ViewStates.Gone;
+            return;
+        }
+        bool error = activeFailure is not null || noticeError;
+        if (statusBar.Background is null || displayedError != error)
+        {
+            statusBar.Background = Surface(error ? (Dark ? "#493125" : "#FFF0DF") : CardColor);
+            displayedError = error;
+        }
+        if (statusBar.LayoutParameters is FrameLayout.LayoutParams position &&
+            (position.TopMargin != root.PaddingTop + Dp(8) || position.LeftMargin != root.PaddingLeft + Dp(16) ||
+             position.RightMargin != root.PaddingRight + Dp(16)))
+        {
+            position.SetMargins(root.PaddingLeft + Dp(16), root.PaddingTop + Dp(8), root.PaddingRight + Dp(16), 0);
+            statusBar.LayoutParameters = position;
+        }
+        SetLabel(status, message);
+        statusBar.Visibility = ViewStates.Visible;
     }
 }

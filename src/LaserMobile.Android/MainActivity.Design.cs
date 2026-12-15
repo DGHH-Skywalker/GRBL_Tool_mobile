@@ -4,6 +4,7 @@ using Android.Graphics.Drawables;
 using Android.Views;
 using Android.Widget;
 using LaserMobile.AndroidApp.Services;
+using LaserMobile.Application;
 using LaserMobile.Domain;
 using LaserMobile.Grbl;
 using LaserMobile.Imaging.Skia;
@@ -16,12 +17,12 @@ public sealed partial class MainActivity
 {
     private const int DevicePage = 0, ArtworkPage = 1, ProcessPage = 2, HistoryPage = 3, SettingsPage = 4;
     private const string Accent = "#0A59F7";
-    private string PageColor => Dark ? "#151618" : "#FCFCFC";
-    private string CardColor => Dark ? "#25272B" : "#FFFFFF";
-    private string QuietColor => Dark ? "#303238" : "#F1F3F5";
+    private string PageColor => Dark ? "#121316" : "#FCFCFC";
+    private string CardColor => Dark ? "#222429" : "#FFFFFF";
+    private string QuietColor => Dark ? "#30333A" : "#F1F3F5";
     private string ActionColor => Dark ? "#92B7FF" : Accent;
     private Color TextColor => Color.ParseColor(Dark ? "#F2F3F5" : "#E5000000");
-    private Color SecondaryText => Color.ParseColor(Dark ? "#B5B8C0" : "#99000000");
+    private Color SecondaryText => Color.ParseColor(Dark ? "#B9BEC9" : "#626973");
     private Typeface? regularFont, mediumFont, boldFont;
     private Typeface UiFont => regularFont ??= LoadFont("Regular");
     private Typeface MediumFont => mediumFont ??= LoadFont("Medium");
@@ -96,15 +97,20 @@ public sealed partial class MainActivity
         heading.LayoutParameters = new LinearLayout.LayoutParams(-1, Dp(62));
     }
 
-    private void BuildNotice()
+    private void BuildNotice(FrameLayout host)
     {
-        statusBar = Row(root);
-        statusBar.LayoutParameters = new LinearLayout.LayoutParams(-1, -2) { LeftMargin = Dp(16), RightMargin = Dp(16) };
+        statusBar = Column();
+        statusBar.Orientation = Orientation.Horizontal;
+        statusBar.SetGravity(GravityFlags.CenterVertical);
+        statusBar.Elevation = Dp(6);
+        statusBar.SetPadding(Dp(4), Dp(2), Dp(4), Dp(2));
+        host.AddView(statusBar, new FrameLayout.LayoutParams(-1, -2, GravityFlags.Top)
+        { LeftMargin = Dp(16), RightMargin = Dp(16), TopMargin = Dp(8) });
         statusBar.Visibility = ViewStates.Gone;
         status = Label(statusBar, "", 13, 3);
         status.LayoutParameters = new LinearLayout.LayoutParams(0, -2, 1);
         status.SetPadding(Dp(12), Dp(8), Dp(4), Dp(8));
-        status.Click += (_, _) => { if (notice is not null) ShowPagedText("详细信息", notice); };
+        status.Click += (_, _) => { if (status.Text is { Length: > 0 } message) ShowPagedText("详细信息", message); };
         noticeClose = Button(statusBar, "×", () => { ClearNotice(); return Task.CompletedTask; });
         noticeClose.ContentDescription = "收起提示";
         noticeClose.LayoutParameters = new LinearLayout.LayoutParams(Dp(48), Dp(48));
@@ -192,7 +198,7 @@ public sealed partial class MainActivity
         Gap(content, 19);
         var previewCard = new FrameLayout(this) { Background = Card(), ClipToOutline = true, Elevation = Dp(3) };
         content.AddView(previewCard, new LinearLayout.LayoutParams(-1, 0, 1));
-        jobCanvas = new PreviewSurface(this, () => HasPreview) { ContentDescription = "任务路径" };
+        jobCanvas = new PreviewSurface(this, () => runningPreview is not null || HasPreview) { ContentDescription = "任务路径" };
         previewCard.AddView(jobCanvas, new FrameLayout.LayoutParams(-1, -1));
         jobCanvas.PaintSurface += (_, e) => DrawPreview(jobCanvas, e);
         processHint = new TextView(this) { Text = "作品预览", TextSize = 16, Gravity = GravityFlags.Center, Typeface = UiFont };
@@ -205,10 +211,12 @@ public sealed partial class MainActivity
         previewActions.Visibility = ViewStates.Gone;
         jobCanvas.ViewportChanged += () => previewActions.Visibility = jobCanvas.IsFitted ? ViewStates.Gone : ViewStates.Visible;
         Gap(content, 20);
-        var first = Row(content);
+        var first = processIdle = Row(content);
         homeImport = Button(first, "导入图片", ChooseImport);
         startButton = Button(first, "开始加工", StartFromHome, primary: true);
         HomePair(homeImport, startButton);
+        var operations = processOperations = Row(content);
+        operations.Visibility = ViewStates.Gone;
         Gap(content, 14);
         var second = Row(content);
         processConnection = Button(second, "USB\n未连接", () => { ShowPage(DevicePage); deviceTabs(0); return Task.CompletedTask; });
@@ -224,28 +232,35 @@ public sealed partial class MainActivity
         HomePair(processConnection, settings);
         processControls = Column();
         processControls.Visibility = ViewStates.Gone;
-        content.AddView(processControls);
+        processControls.Background = Surface(Dark ? "#F0222429" : "#F5FFFFFF", 14);
+        processControls.SetPadding(Dp(10), Dp(2), Dp(10), Dp(8));
+        previewCard.AddView(processControls, new FrameLayout.LayoutParams(-1, -2, GravityFlags.Bottom));
+        previewActions.BringToFront();
         executionText = Label(processControls, "", 12, 2);
         jobProgress = new ProgressBar(this, null, Android.Resource.Attribute.ProgressBarStyleHorizontal) { Max = 1000 };
         processControls.AddView(jobProgress, new LinearLayout.LayoutParams(-1, Dp(4)));
-        var operations = processOperations = Row(processControls);
-        pauseButton = Button(operations, "暂停", () =>
-        {
-            var session = Session();
-            return session.Pause(session.Snapshot.Execution?.ExecutionId ?? Guid.Empty);
-        });
-        resumeButton = Button(operations, "继续", async () =>
-        {
-            var session = Session();
-            var execution = session.Snapshot.Execution?.ExecutionId ?? Guid.Empty;
-            if (await Ask("继续加工", "确认当前现场状态允许继续？")) await session.Resume(execution, true);
-        });
+
         cancelButton = Button(operations, "取消加工", async () =>
         {
             var session = Session();
             var execution = session.Snapshot.Execution?.ExecutionId ?? Guid.Empty;
             if (await Ask("取消加工", "发送保持并复位控制器，结束当前执行？")) await session.Cancel(execution);
         });
+        pauseButton = Button(operations, "暂停", () =>
+        {
+            var session = Session();
+            return session.Pause(session.Snapshot.Execution?.ExecutionId ?? Guid.Empty);
+        }, primary: true);
+        resumeButton = Button(operations, "继续", async () =>
+        {
+            var session = Session();
+            var execution = session.Snapshot.Execution?.ExecutionId ?? Guid.Empty;
+            if (await Ask("继续加工", "确认当前现场状态允许继续？")) await session.Resume(execution, true);
+        }, primary: true);
+        HomePair(cancelButton, pauseButton);
+        resumeButton.LayoutParameters = new LinearLayout.LayoutParams(0, Dp(66), 1) { LeftMargin = Dp(8) };
+        resumeButton.TextSize = 16;
+        resumeButton.Elevation = Dp(3);
         jobSummary = processDetail;
     }
 
@@ -260,39 +275,9 @@ public sealed partial class MainActivity
 
     private async Task StartFromHome()
     {
-        if (source is null) { await ChooseImport(); return; }
-        if (converting) throw new InvalidOperationException("任务正在生成，请稍候");
-        if (importing || pendingImport is not null) throw new InvalidOperationException("请先完成图片导入");
-        if (prepared is not null && !draft.IsCurrent)
-            throw new InvalidOperationException("参数已更新，请在图像处理中重新生成任务");
-        if (!draft.IsCurrent) await Prepare();
-        var snapshot = CurrentSession()?.Snapshot;
-        if (snapshot?.CanArm != true)
-        {
-            ShowPage(DevicePage);
-            deviceTabs(0);
-            ShowInfo(snapshot?.Readiness ?? "请连接设备");
-            return;
-        }
+        if (source is null || importing || converting || pendingImport is not null) return;
+        if (!draft.IsCurrent || selected is null) { await Prepare(); return; }
         await StartSelected(false);
-    }
-
-    private void RefreshProcess(SessionSnapshot? snapshot, ExecutionSnapshot? execution, bool active)
-    {
-        SetLabel(processName, source?.Name ?? "尚未导入作品");
-        string shortcut = $"{processName.Text}，打开图像处理";
-        if (processMetadata.ContentDescription != shortcut) processMetadata.ContentDescription = shortcut;
-        string detail = source is null ? "从图库或历史记录导入" : converting ? "正在生成任务…"
-            : !draft.IsCurrent && prepared is not null ? "输入已变化，请重新生成任务"
-            : imagePreparation is { WidthPixels: > 0 } image ? $"{image.WidthPixels} × {image.HeightPixels} px · {image.WidthMillimeters:0.##} × {image.HeightMillimeters:0.##} mm"
-            : prepared is not null ? $"{prepared.Plan.Lines.Count} 行 · {prepared.MaxX - prepared.MinX:0.##} × {prepared.MaxY - prepared.MinY:0.##} mm"
-            : "导入完成";
-        SetLabel(jobSummary, active ? StateName(execution?.State) : detail);
-        var connection = snapshot?.Connection == "Connected" ? (SimulationService.Current?.Session is null ? "USB\n已连接" : "演示\n已连接") : "USB\n未连接";
-        SetLabel(processConnection, connection);
-        processHint.Visibility = prepared is null && sourceThumbnail is null ? ViewStates.Visible : ViewStates.Gone;
-        processControls.Visibility = execution is null ? ViewStates.Gone : ViewStates.Visible;
-        processOperations.Visibility = active ? ViewStates.Visible : ViewStates.Gone;
     }
 
     private void AddImportSource(LinearLayout screen, string label, int iconId, Func<Task> open)
@@ -324,24 +309,52 @@ public sealed partial class MainActivity
     private void BuildSettings()
     {
         var page = pages[SettingsPage];
-        AddPageTitle(page, "软件设置");
-        Setting(page, "历史记录", "打开已保存的作品与执行详情", () => ShowPage(HistoryPage));
-        Setting(page, "图像与加工参数", "算法、尺寸和生成参数", () => { ShowPage(ArtworkPage); artworkTabs(1); });
-        Setting(page, "设备诊断", "USB、串口与控制器维护", () => { ShowPage(DevicePage); deviceTabs(3); });
-        Setting(page, "关于", "界面使用 HarmonyOS Sans SC", () => ShowPagedText("GRBL Tool Mobile 0.9.1",
-            "界面使用 HarmonyOS Sans SC\n© 2021 Huawei Device Co., Ltd.\nGPL-3.0-or-later\nOpenCV / OpenCvSharp / Sdcb：Apache-2.0\nUSBSerialForAndroid / SkiaSharp / Svg.Skia：MIT\nClipper2：Boost-1.0\nCyotek：MIT"));
+        AddPageTitle(page, "软件设置", 18);
+        var appearance = SettingsGroup(page);
+        Setting(appearance, "外观", AppearanceOptions[Appearance], ChooseAppearance);
+        Setting(appearance, "减少动效", ReduceMotion ? "已开启" : "已关闭", value =>
+        {
+            bool reduce = !ReduceMotion;
+            preferences.Edit()!.PutBoolean("reduceMotion", reduce)!.Apply();
+            value.Text = reduce ? "已开启" : "已关闭";
+        });
+
+        var limits = Column();
+        BuildImageLimits(limits);
+        var work = SettingsGroup(page);
+        Setting(work, "图像大小", "尺寸与像素上限", _ => ShowImageLimits(limits));
+        Setting(work, "图像与加工参数", "生成方式", _ => { ShowPage(ArtworkPage); artworkTabs(1); });
+        Setting(work, "历史记录", "作品与执行", _ => ShowPage(HistoryPage));
+
+        var info = SettingsGroup(page);
+        Setting(info, "设备诊断", "USB 与控制器", _ => { ShowPage(DevicePage); deviceTabs(3); });
+        Setting(info, "关于", "1.0.0 Preview 1", _ => ShowPagedText("GRBL Tool Mobile 0.10.0",
+            "1.0.0 Preview 1\n\nHarmonyOS Sans SC\n© 2021 Huawei Device Co., Ltd.\nGPL-3.0-or-later\nOpenCV / OpenCvSharp / Sdcb：Apache-2.0\nUSBSerialForAndroid / SkiaSharp / Svg.Skia：MIT\nClipper2：Boost-1.0\nCyotek：MIT"));
     }
 
-    private void Setting(LinearLayout page, string title, string detail, Action open)
+    private void Setting(LinearLayout group, string title, string detail, Action<TextView> open)
     {
-        var card = Column();
-        card.Background = Card();
-        card.SetPadding(Dp(12), 0, Dp(12), Dp(8));
-        page.AddView(card, new LinearLayout.LayoutParams(-1, -2) { BottomMargin = Dp(10) });
-        Button(card, title, () => { open(); return Task.CompletedTask; });
-        var description = Label(card, detail, 12, 1);
-        description.SetTextColor(SecondaryText);
-        description.Gravity = GravityFlags.Center;
+        if (group.ChildCount > 0)
+        {
+            var line = new View(this);
+            line.SetBackgroundColor(Color.ParseColor(QuietColor));
+            group.AddView(line, new LinearLayout.LayoutParams(-1, 1) { LeftMargin = Dp(16), RightMargin = Dp(16) });
+        }
+        var row = Row(group);
+        row.LayoutParameters = new LinearLayout.LayoutParams(-1, Dp(48));
+        row.Background = TransparentButton();
+        row.SetPadding(Dp(16), 0, Dp(12), 0);
+        row.ContentDescription = title;
+        row.Focusable = true;
+        var name = Label(row, title, 15, 1);
+        name.Typeface = MediumFont;
+        name.LayoutParameters = new LinearLayout.LayoutParams(-2, -2);
+        var value = Label(row, detail, 12, 1);
+        value.Gravity = GravityFlags.End;
+        value.SetTextColor(SecondaryText);
+        value.LayoutParameters = new LinearLayout.LayoutParams(0, -2, 1) { LeftMargin = Dp(6), RightMargin = Dp(6) };
+        AddIcon(row, Resource.Drawable.ic_next, 16, SecondaryText);
+        row.Click += (_, _) => open(value);
     }
 
     private ImageView AddIcon(LinearLayout row, int resource, int size, Color color)
@@ -356,22 +369,33 @@ public sealed partial class MainActivity
 
     private LinearLayout HistoryCard(LinearLayout parent, string title, string description, StoredJob? job)
     {
-        var frame = new FrameLayout(this) { Background = Card(20) };
-        parent.AddView(frame, new LinearLayout.LayoutParams(-1, Dp(104)) { BottomMargin = Dp(10) });
+        bool current = job is not null && selected?.Id == job.Id;
+        var background = Card(18);
+        if (current) background.SetStroke(Dp(1), Color.ParseColor(ActionColor));
+        var frame = UnclippedFrame();
+        frame.Background = background;
+        frame.Selected = current;
+        int height = Resources!.Configuration!.FontScale > 1.1f ? 122 : 104;
+        parent.AddView(frame, new LinearLayout.LayoutParams(-1, Dp(height)) { BottomMargin = Dp(10) });
         var card = Column();
-        card.SetPadding(Dp(22), Dp(6), Dp(18), 0);
+        card.Orientation = Orientation.Horizontal;
+        card.SetPadding(Dp(12), Dp(8), Dp(12), Dp(5));
         frame.AddView(card, new FrameLayout.LayoutParams(-1, -1));
-        var heading = Label(card, title, 16, 1);
-        heading.Typeface = MediumFont;
-        var row = Row(card);
-        row.LayoutParameters = new LinearLayout.LayoutParams(-1, Dp(52));
-        var icon = AddIcon(row, Resource.Drawable.ic_file, 32, Color.ParseColor(ActionColor));
-        icon.LayoutParameters = new LinearLayout.LayoutParams(Dp(69), Dp(52)) { RightMargin = Dp(9) };
+        var icon = AddIcon(card, job is null ? Resource.Drawable.ic_history : Resource.Drawable.ic_file, 30, Color.ParseColor(ActionColor));
+        icon.LayoutParameters = new LinearLayout.LayoutParams(Dp(52), Dp(56)) { RightMargin = Dp(10) };
         icon.SetScaleType(ImageView.ScaleType.FitCenter);
         if (job is not null) _ = RenderHistoryThumbnail(icon, job);
-        var details = Label(row, description, 14, 2);
-        details.LayoutParameters = new LinearLayout.LayoutParams(0, -2, 1);
+        var content = Column();
+        card.AddView(content, new LinearLayout.LayoutParams(0, -2, 1));
+        var heading = Label(content, title, 15, 2);
+        heading.Typeface = MediumFont;
+        var details = Label(content, description, 12, 1);
         details.SetTextColor(SecondaryText);
+        if (current)
+        {
+            var indicator = Label(content, "已选中", 12, 1);
+            indicator.SetTextColor(Color.ParseColor(ActionColor));
+        }
         var actions = Column();
         frame.AddView(actions, new FrameLayout.LayoutParams(-1, -1));
         return actions;
