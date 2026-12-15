@@ -25,4 +25,5 @@ jobs:
           mv *-Signed.apk "$APK"
           sha256sum "$APK" > SHA256SUMS.txt
           cat SHA256SUMS.txt
-          gh release create v0.10.0-preview1-b16 "$APK" SHA256SUMS.txt --target "$SHA" --prerelease --title 'GRBL Tool Mobile 0.10.0 (1.0.0 Preview 1 · Build 16)' --notes '改进定位、任务反馈和算法预览。修复字号变化导致草稿丢失，新增存储管理。144 项核心测试和签名验证通过，模拟器回归结果单独记录。Android 10 以上 ARM64 / x86_64，沿用 0.9.1 签名。尚待真机验证。'
+          gh api "repos/$GH_REPO/compare/$SHA...$GITHUB_SHA" | jq -e 'all(.files[]; .filename == ".github/workflows/preview1.yml")'
+          gh release create v0.10.0-preview1-b16 "$APK" SHA256SUMS.txt --target "$GITHUB_SHA" --prerelease --title 'GRBL Tool Mobile 0.10.0 (1.0.0 Preview 1 · Build 16)' --notes '改进定位、任务反馈和算法预览。修复字号变化导致草稿丢失，新增存储管理。144 项核心测试和签名验证通过，模拟器回归结果单独记录。Android 10 以上 ARM64 / x86_64，沿用 0.9.1 签名。尚待真机验证。'
