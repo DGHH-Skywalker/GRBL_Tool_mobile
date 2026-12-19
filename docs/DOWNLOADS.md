@@ -1,6 +1,6 @@
 # 0.10.0（1.0.0 Preview 1.1）构建 17 安装包下载
 
-[主镜像下载 APK](https://gh-proxy.com/https://github.com/DGHH-Skywalker/GRBL_Tool_mobile/releases/download/v0.10.0-preview1.1-b17/GRBL-Tool-Mobile-0.10.0-b17.apk) · [备用镜像](https://ghfast.top/https://github.com/DGHH-Skywalker/GRBL_Tool_mobile/releases/download/v0.10.0-preview1.1-b17/GRBL-Tool-Mobile-0.10.0-b17.apk)
+[主镜像下载 APK](https://gh-proxy.com/https://github.com/DGHH-Skywalker/GRBL_Tool_mobile/releases/download/v0.10.0-preview1.1-b17/GRBL-Tool-Mobile-0.10.0-b17.apk)
 
 适用于 Android 10 及以上、ARM64 或 x86_64。使用相同签名的 0.8.x、0.9.x 和 0.10.0 构建 15、16 可覆盖安装。从 0.7.x 升级前，请先导出要保留的任务，再卸载旧版。文件大小 82,203,233 字节，约 78.4 MiB。
 
