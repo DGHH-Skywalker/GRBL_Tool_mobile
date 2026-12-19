@@ -1,0 +1,109 @@
+name: Update dist and optionally publish a preview
+on:
+  workflow_call:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Build and test run ID with successful tests, Android build and emulator
+        required: true
+        type: string
+      notes:
+        description: Release notes (leave blank to update dist only)
+        type: string
+permissions:
+  actions: read
+  contents: write
+jobs:
+  signed-apk:
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RUN: ${{ inputs.run_id || github.run_id }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify the main build and original source when retrying distribution
+        if: inputs.run_id
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RUN" =~ ^[0-9]+$ ]]
+          source_sha=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN" |
+            jq -er 'select(.head_branch == "main" and .path == ".github/workflows/ci.yml"
+              and .status == "completed" and (.event == "push" or .event == "workflow_dispatch")) | .head_sha')
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN/jobs" |
+            jq -e '[.jobs[] | select(.name == "core" or .name == "android" or .name == "demo-smoke" or
+              (.name | startswith("opencv-native")))] | length == 5 and all(.[]; .conclusion == "success")'
+          git fetch --depth=1 origin "$source_sha"
+          git diff --exit-code "$source_sha" HEAD -- . ':!dist/' ':!docs/' ':!README.md' \
+            ':!.github/workflows/ci.yml' ':!.github/workflows/dist.yml'
+          echo "SOURCE_SHA=$source_sha" >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-apk
+          run-id: ${{ env.RUN }}
+          github-token: ${{ github.token }}
+          path: artifacts/apk
+      - name: Verify signed application and prepare a single dist copy
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd artifacts/apk && sha256sum --check SHA256SUMS.txt)
+          shopt -s nullglob
+          packages=(artifacts/apk/*-Signed.apk)
+          [[ ${#packages[@]} == 1 ]]
+          apk="${packages[0]}"
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          if [[ ! -x "$tools/apksigner" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;36.0.0"
+          fi
+          "$tools/apksigner" verify --verbose --print-certs "$apk" | tee artifacts/signature.txt
+          # A new cache identity would break upgrades from existing installations.
+          fingerprint=$(awk '/certificate SHA-256 digest:/ {print $NF}' artifacts/signature.txt)
+          [[ "$fingerprint" == c72d96a6b55c89b741dcf12ab159bc97f8389d029bc0b11e9a54715018255410 ]]
+          package=$("$tools/aapt2" dump badging "$apk" | grep '^package: ')
+          echo "$package"
+          [[ "$package" == "package: name='io.github.dghhskywalker.grbltoolmobile' "* ]]
+          code=$(sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p" <<< "$package")
+          version=$(sed -n "s/.*versionName='\([^']*\)'.*/\1/p" <<< "$package")
+          [[ "$code" =~ ^[0-9]+$ && "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if [[ -f dist/build.json ]]; then
+            (( code >= $(jq -er .versionCode dist/build.json) ))
+          fi
+          mkdir -p dist
+          cp "$apk" dist/GRBL-Tool-Mobile.apk
+          (cd dist && sha256sum GRBL-Tool-Mobile.apk > SHA256SUMS.txt)
+          jq -n --arg version "$version" --argjson versionCode "$code" \
+            --arg commit "${SOURCE_SHA:-$GITHUB_SHA}" --arg run "$RUN" \
+            '{version: $version, versionCode: $versionCode, commit: $commit, run: $run}' > dist/build.json
+      - name: Update main without overwriting newer commits
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$(git ls-remote origin refs/heads/main | cut -f1)" == "$GITHUB_SHA" ]]
+          git add dist/GRBL-Tool-Mobile.apk dist/SHA256SUMS.txt dist/build.json
+          if ! git diff --cached --quiet; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit -m "Update dist from Actions run $RUN [skip ci]"
+            git push origin HEAD:refs/heads/main
+          fi
+      - name: Publish this preview when explicitly requested
+        if: inputs.notes && inputs.run_id
+        env:
+          NOTES: ${{ inputs.notes }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          label=$(sed -n 's/.*PreviewLabel = "\([^"]*\)";.*/\1/p' src/LaserMobile.Android/MainActivity.cs)
+          [[ "$label" =~ ^[0-9]+\.[0-9]+\.[0-9]+\ Preview\ [0-9]+(\.[0-9]+)*$ ]]
+          version=$(jq -er .version dist/build.json)
+          build=$(jq -er .versionCode dist/build.json)
+          tag="v$version-preview${label##* }-b$build"
+          name="GRBL-Tool-Mobile-$version-b$build.apk"
+          cp dist/GRBL-Tool-Mobile.apk "$name"
+          sha256sum "$name" > SHA256SUMS.txt
+          printf '%s\n' "$NOTES" > notes.md
+          gh release create "$tag" "$name" SHA256SUMS.txt --target "$(git rev-parse HEAD)" --prerelease \
+            --title "GRBL Tool Mobile $version ($label · Build $build)" --notes-file notes.md
