@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <!-- Keep every opaque contour inside the adaptive icon's central 66 dp circle.
+         The themed icon uses the alpha of these paths. -->
+    <path android:fillColor="#FFFFFF"
+        android:pathData="M41,29 H67 Q71,29 71,33 V38 Q71,40 69,40 H39 Q37,40 37,38 V33 Q37,29 41,29 Z" />
+    <path android:fillColor="#DFF6FF"
+        android:pathData="M40,44 H68 L60,54 Q59,55 57,55 H51 Q49,55 48,54 Z" />
+    <path android:fillColor="#80F9FF"
+        android:pathData="M52,59 H56 V64 Q56,69 66,71 Q56,73 54,82 Q52,73 42,71 Q52,69 52,64 Z" />
+    <path android:fillColor="#FFFFFF"
+        android:pathData="M30,68.5 H38 Q40.5,68.5 40.5,71 Q40.5,73.5 38,73.5 H30 A2.5,2.5 0,0 1,30,68.5 Z
+                          M70,68.5 H78 A2.5,2.5 0,0 1,78,73.5 H70 Q67.5,73.5 67.5,71 Q67.5,68.5 70,68.5 Z" />
+    <path android:strokeColor="#FFFFFF" android:strokeWidth="4" android:strokeLineCap="round"
+        android:pathData="M38,57 L43,62 M70,57 L65,62" />
+</vector>

@@ -150,3 +150,52 @@ jobs:
           name: demo-smoke-evidence
           path: artifacts/demo-smoke
           retention-days: 30
+  dist:
+    needs: demo-smoke
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-apk
+          path: artifacts/apk
+      - name: Update the signed APK on main only for the current revision
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$(git ls-remote origin refs/heads/main | cut -f1)" != "$GITHUB_SHA" ]]; then
+            echo "A newer revision is on main. Skipping this build."
+            exit 0
+          fi
+          (cd artifacts/apk && sha256sum --check SHA256SUMS.txt)
+          shopt -s nullglob
+          packages=(artifacts/apk/*-Signed.apk)
+          [[ ${#packages[@]} == 1 ]]
+          apk="${packages[0]}"
+          # A new cache identity would break upgrades from existing installations.
+          tools=$(dirname "$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)")
+          "$tools/apksigner" verify --print-certs "$apk" > artifacts/signature.txt
+          grep -Fx 'Signer #1 certificate SHA-256 digest: c72d96a6b55c89b741dcf12ab159bc97f8389d029bc0b11e9a54715018255410' artifacts/signature.txt
+          package=$("$tools/aapt2" dump badging "$apk" | grep '^package: ')
+          [[ "$package" == "package: name='io.github.dghhskywalker.grbltoolmobile' "* ]]
+          code=$(sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p" <<< "$package")
+          version=$(sed -n "s/.*versionName='\([^']*\)'.*/\1/p" <<< "$package")
+          [[ -n "$code" && -n "$version" ]]
+          if [[ -f dist/build.json ]]; then
+            (( code >= $(jq -r .versionCode dist/build.json) ))
+          fi
+          mkdir -p dist
+          cp "$apk" dist/GRBL-Tool-Mobile.apk
+          (cd dist && sha256sum GRBL-Tool-Mobile.apk > SHA256SUMS.txt)
+          jq -n --arg version "$version" --argjson versionCode "$code" \
+            --arg commit "$GITHUB_SHA" --arg run "$GITHUB_RUN_ID" \
+            '{version: $version, versionCode: $versionCode, commit: $commit, run: $run}' > dist/build.json
+          git add dist/GRBL-Tool-Mobile.apk dist/SHA256SUMS.txt dist/build.json
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Update dist for $version build $code [skip ci]"
+          git push origin HEAD:refs/heads/main

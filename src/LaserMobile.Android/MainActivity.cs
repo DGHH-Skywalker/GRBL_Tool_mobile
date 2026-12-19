@@ -25,6 +25,8 @@ namespace LaserMobile.AndroidApp;
 [Activity(Label = "GRBL Tool Mobile", MainLauncher = true, Exported = true, ScreenOrientation = Android.Content.PM.ScreenOrientation.Portrait)]
 public sealed partial class MainActivity : Activity
 {
+    private const string AppTitle = "GRBL Tool Mobile 0.10.0";
+    private const string PreviewLabel = "1.0.0 Preview 1.1";
     private readonly Handler handler = new(Looper.MainLooper!);
     private bool visible, converting;
     private readonly PreparationRevision draft = new();

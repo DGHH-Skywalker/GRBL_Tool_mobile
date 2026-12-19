@@ -244,7 +244,7 @@ public sealed partial class MainActivity
         p = DeviceCard(parts[3], "诊断与信息");
         row = Row(p); sessionLog = Button(row, "协议日志", () => { ShowPagedText("协议日志", string.Join('\n', Session().Log)); return Task.CompletedTask; });
         Button(row, "导出日志", () => ExportDocument(22, "grbl-diagnostics.txt"));
-        Button(p, "关于", () => { ShowPagedText("GRBL Tool Mobile 0.10.0", "1.0.0 Preview 1\n界面使用 HarmonyOS Sans SC\nGPL-3.0-or-later\nOpenCV / OpenCvSharp / Sdcb：Apache-2.0\nUSBSerialForAndroid / SkiaSharp / Svg.Skia：MIT\nClipper2：Boost-1.0\nCyotek 抖动：MIT\n源码 github.com/DGHH-Skywalker/GRBL_Tool_mobile"); return Task.CompletedTask; });
+        Button(p, "关于", () => { ShowPagedText(AppTitle, PreviewLabel + "\n界面使用 HarmonyOS Sans SC\nGPL-3.0-or-later\nOpenCV / OpenCvSharp / Sdcb：Apache-2.0\nUSBSerialForAndroid / SkiaSharp / Svg.Skia：MIT\nClipper2：Boost-1.0\nCyotek 抖动：MIT\n源码 github.com/DGHH-Skywalker/GRBL_Tool_mobile"); return Task.CompletedTask; });
         RefreshDeviceUi(CurrentSession()?.Snapshot);
     }
     private async Task DisconnectDevice()

@@ -2,9 +2,11 @@
 
 C# / .NET for Android 原生激光雕刻控制工具。支持 USB OTG 连接 GRBL 1.1，独立前台执行、G-code 工作流、位图与 SVG 转换。
 
-## 0.10.0（1.0.0 Preview 1）
+## 0.10.0（1.0.0 Preview 1.1）
 
-[APK 镜像直链](https://gh-proxy.com/https://github.com/DGHH-Skywalker/GRBL_Tool_mobile/releases/download/v0.10.0-preview1-b16/GRBL-Tool-Mobile-0.10.0-b16.apk) · [下载校验](docs/DOWNLOADS.md) · [设计与实现](docs/SKETCH_UI.md)
+[APK 镜像直链](https://gh-proxy.com/https://github.com/DGHH-Skywalker/GRBL_Tool_mobile/releases/download/v0.10.0-preview1.1-b17/GRBL-Tool-Mobile-0.10.0-b17.apk) · [下载校验](docs/DOWNLOADS.md) · [设计与实现](docs/SKETCH_UI.md)
+
+构建 17 更新了桌面自适应图标、Android 13 主题图标和通知栏图标。最新通过验证的签名安装包在 [dist](dist/) 中。
 
 本次更新沿用《GRBL Tools v1.5》原稿的首页和浮动导航。执行期间显示本次任务的路径，暂停、取消与控制器完成分别显示。已应答行数只表示指令收取进度。定位页使用十字方向键，设备页隔离演示工具和实机维护工具。
 
@@ -51,7 +53,9 @@ SVG 轮廓支持 path、rect、circle、ellipse、line，曲线通过 Skia 展�
 
 ## 构建与测试
 
-构建、测试和 APK 生成统一由 [GitHub Actions](https://github.com/DGHH-Skywalker/GRBL_Tool_mobile/actions) 执行。push 与手动 workflow_dispatch 均触发。运行成功后在 Artifacts 下载 android-apk。
+构建、测试和 APK 生成统一由 [GitHub Actions](https://github.com/DGHH-Skywalker/GRBL_Tool_mobile/actions) 执行。push 与手动 workflow_dispatch 均触发。每次运行的签名包保存在 Artifacts 的 android-apk 中。
+
+仅当 main 的最新提交通过核心测试、签名构建和模拟器完整回归后，Actions 才会更新 `dist/GRBL-Tool-Mobile.apk`、`dist/SHA256SUMS.txt` 和 `dist/build.json`。同一目录只保留一个 APK。可运行 `cd dist && sha256sum -c SHA256SUMS.txt` 核验。构建记录包含版号、源码提交和 Actions 运行 ID。
 
 开发者可使用 global.json 指定的 SDK：
 

@@ -338,8 +338,8 @@ public sealed partial class MainActivity
         Setting(work, "存储管理", "任务文件与缓存", _ => ShowStorage());
         var info = SettingsGroup(page);
         Setting(info, "设备诊断", "USB 与控制器", _ => { ShowPage(DevicePage); deviceTabs(3); });
-        Setting(info, "关于", "1.0.0 Preview 1", _ => ShowPagedText("GRBL Tool Mobile 0.10.0",
-            "1.0.0 Preview 1\n\nHarmonyOS Sans SC\n© 2021 Huawei Device Co., Ltd.\nGPL-3.0-or-later\nOpenCV / OpenCvSharp / Sdcb：Apache-2.0\nUSBSerialForAndroid / SkiaSharp / Svg.Skia：MIT\nClipper2：Boost-1.0\nCyotek：MIT"));
+        Setting(info, "关于", PreviewLabel, _ => ShowPagedText(AppTitle,
+            PreviewLabel + "\n\nHarmonyOS Sans SC\n© 2021 Huawei Device Co., Ltd.\nGPL-3.0-or-later\nOpenCV / OpenCvSharp / Sdcb：Apache-2.0\nUSBSerialForAndroid / SkiaSharp / Svg.Skia：MIT\nClipper2：Boost-1.0\nCyotek：MIT"));
     }
 
     private void Setting(LinearLayout group, string title, string detail, Action<TextView> open)

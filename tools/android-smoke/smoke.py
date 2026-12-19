@@ -528,10 +528,10 @@ try:
     adb("shell", "input", "tap", str((a + c) // 2), str((b + d) // 2))
     wait("已导出 · grbl-diagnostics.txt")
     diagnostics = adb("shell", "cat", "/sdcard/Download/grbl-diagnostics.txt")
-    for token in ("GRBL Tool Mobile 0.10.0", "[Actions]", "UI X+", "UI Y−", "点动 #6", "[Execution]", "[Protocol]"):
+    for token in ("GRBL Tool Mobile 0.10.0 (1.0.0 Preview 1.1)", "[Actions]", "UI X+", "UI Y−", "点动 #6", "[Execution]", "[Protocol]"):
         assert token.encode() in diagnostics, token
     screenshot("05c-export-complete")
-    dismiss_notice(); tap("导航 · 软件设置"); tap("关于"); wait("GRBL Tool Mobile 0.10.0"); tap("返回")
+    dismiss_notice(); tap("导航 · 软件设置"); tap("关于"); wait("GRBL Tool Mobile 0.10.0"); wait("1.0.0 Preview 1.1"); tap("返回")
     tap("导航 · 图像处理")
     choose_document("fake.svg")
     wait("文件内容无效")

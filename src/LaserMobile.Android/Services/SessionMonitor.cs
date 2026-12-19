@@ -42,7 +42,7 @@ internal sealed class SessionMonitor : IDisposable
         var text = snapshot?.Connection == "Lost" ? "USB 连接中断" :
             execution is null ? snapshot?.Readiness ?? "正在建立连接" : $"{execution.State} · 确认 {execution.AcknowledgedLines}/{execution.TotalLines} 行";
         var builder = new Notification.Builder(service, channel).SetContentTitle(demo ? "GRBL Tool · 演示设备" : "GRBL Tool · USB 设备")
-            .SetContentText(text).SetContentIntent(pending).SetSmallIcon(Android.Resource.Drawable.IcDialogInfo).SetOnlyAlertOnce(true).SetOngoing(true);
+            .SetContentText(text).SetContentIntent(pending).SetSmallIcon(Resource.Drawable.ic_marking).SetOnlyAlertOnce(true).SetOngoing(true);
         if (execution is not null && Active(execution.State)) builder.SetProgress(execution.TotalLines, execution.AcknowledgedLines, execution.State == ExecutionState.Draining);
         if (execution?.State is ExecutionState.Running or ExecutionState.Draining)
         {

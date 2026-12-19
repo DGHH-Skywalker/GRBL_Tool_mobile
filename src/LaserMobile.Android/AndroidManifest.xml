@@ -9,5 +9,6 @@
     <intent><action android:name="android.provider.action.PICK_IMAGES" /><data android:mimeType="image/*" /></intent>
     <intent><action android:name="android.intent.action.PICK" /><data android:mimeType="image/*" /></intent>
   </queries>
-  <application android:label="GRBL Tool Mobile" android:allowBackup="false" android:theme="@style/AppTheme" />
+  <application android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher"
+      android:label="GRBL Tool Mobile" android:allowBackup="false" android:theme="@style/AppTheme" />
 </manifest>
